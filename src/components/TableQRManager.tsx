@@ -14,6 +14,7 @@ import {
   FileCheck
 } from 'lucide-react';
 import { printHtmlContent } from '../utils/printHelper';
+import { useTheme } from '../utils/theme';
 
 interface TableQRManagerProps {
   onSelectTableForDemo?: (table: string) => void;
@@ -26,6 +27,7 @@ export const ALL_TABLES = [
 ];
 
 export const TableQRManager: React.FC<TableQRManagerProps> = ({ onSelectTableForDemo }) => {
+  const { isDark } = useTheme();
   const [selectedTable, setSelectedTable] = useState<string>('semua');
   const [copiedTable, setCopiedTable] = useState<string | null>(null);
   const [printTheme, setPrintTheme] = useState<'lounge' | 'minimal'>('lounge');
@@ -81,18 +83,26 @@ export const TableQRManager: React.FC<TableQRManagerProps> = ({ onSelectTableFor
   return (
     <div className="space-y-6">
       {/* Screen Header & Action Tools (Hidden during Print) */}
-      <div className="no-print bg-neutral-900 border border-neutral-800 rounded-3xl p-5 shadow-sm space-y-4">
-        <div className="flex flex-col lg:flex-row items-start lg:items-center justify-between gap-4 pb-4 border-b border-neutral-800">
+      <div className={`no-print border rounded-3xl p-5 shadow-sm space-y-4 ${
+        isDark ? 'bg-neutral-900 border-neutral-800' : 'bg-white border-neutral-200'
+      }`}>
+        <div className={`flex flex-col lg:flex-row items-start lg:items-center justify-between gap-4 pb-4 border-b ${
+          isDark ? 'border-neutral-800' : 'border-neutral-200'
+        }`}>
           <div>
             <div className="flex items-center gap-2">
-              <span className="p-2 rounded-xl bg-amber-500/15 border border-amber-500/30 text-amber-400">
+              <span className={`p-2 rounded-xl border ${
+                isDark ? 'bg-amber-500/15 border-amber-500/30 text-amber-400' : 'bg-amber-100 border-amber-300 text-amber-700'
+              }`}>
                 <QrCode className="w-5 h-5" />
               </span>
               <div>
-                <h2 className="text-base sm:text-lg font-black text-amber-300 font-serif tracking-wide">
+                <h2 className={`text-base sm:text-lg font-black font-serif tracking-wide ${
+                  isDark ? 'text-amber-300' : 'text-amber-800'
+                }`}>
                   Pusat Cetak QR Code Meja (13 Meja)
                 </h2>
-                <p className="text-xs text-neutral-400">
+                <p className={`text-xs ${isDark ? 'text-neutral-400' : 'text-neutral-600'}`}>
                   Cetak kartu QR untuk ditempel di meja atau ditaruh di standee akrilik restoran.
                 </p>
               </div>
@@ -102,14 +112,18 @@ export const TableQRManager: React.FC<TableQRManagerProps> = ({ onSelectTableFor
           {/* Quick Print and Filter Buttons */}
           <div className="flex flex-wrap items-center gap-2 w-full lg:w-auto">
             {/* Style Selector */}
-            <div className="flex items-center bg-neutral-800 rounded-xl p-1 border border-neutral-700 text-xs">
+            <div className={`flex items-center rounded-xl p-1 border text-xs ${
+              isDark ? 'bg-neutral-800 border-neutral-700' : 'bg-neutral-100 border-neutral-300'
+            }`}>
               <button
                 type="button"
                 onClick={() => setPrintTheme('lounge')}
                 className={`px-3 py-1.5 rounded-lg font-bold transition-colors ${
                   printTheme === 'lounge'
                     ? 'bg-amber-500 text-neutral-950 shadow-xs'
-                    : 'text-neutral-400 hover:text-neutral-200'
+                    : isDark
+                    ? 'text-neutral-400 hover:text-neutral-200'
+                    : 'text-neutral-600 hover:text-neutral-900'
                 }`}
                 title="Desain Mewah Lounge (Hitam & Emas)"
               >
@@ -121,7 +135,9 @@ export const TableQRManager: React.FC<TableQRManagerProps> = ({ onSelectTableFor
                 className={`px-3 py-1.5 rounded-lg font-bold transition-colors ${
                   printTheme === 'minimal'
                     ? 'bg-amber-500 text-neutral-950 shadow-xs'
-                    : 'text-neutral-400 hover:text-neutral-200'
+                    : isDark
+                    ? 'text-neutral-400 hover:text-neutral-200'
+                    : 'text-neutral-600 hover:text-neutral-900'
                 }`}
                 title="Desain Putih Hemat Tinta / Standar"
               >
@@ -137,8 +153,8 @@ export const TableQRManager: React.FC<TableQRManagerProps> = ({ onSelectTableFor
             >
               <span>
                 {selectedTable === 'semua'
-                  ? '🖨️ CETAK 13 MEJA LANGSUNG (A4)'
-                  : `🖨️ CETAK ${selectedTable.toUpperCase()}`}
+                  ? 'CETAK 13 MEJA LANGSUNG (A4)'
+                  : `CETAK ${selectedTable.toUpperCase()}`}
               </span>
             </button>
           </div>
@@ -151,8 +167,12 @@ export const TableQRManager: React.FC<TableQRManagerProps> = ({ onSelectTableFor
             onClick={() => setSelectedTable('semua')}
             className={`px-3 py-1.5 text-xs font-bold rounded-xl transition-all whitespace-nowrap border ${
               selectedTable === 'semua'
-                ? 'bg-amber-500/20 border-amber-500 text-amber-300 shadow-xs'
-                : 'bg-neutral-800/80 border-neutral-700/80 text-neutral-400 hover:text-neutral-200'
+                ? isDark
+                  ? 'bg-amber-500/20 border-amber-500 text-amber-300 shadow-xs'
+                  : 'bg-amber-100 border-amber-400 text-amber-900 shadow-xs'
+                : isDark
+                ? 'bg-neutral-800/80 border-neutral-700/80 text-neutral-400 hover:text-neutral-200'
+                : 'bg-neutral-100 border-neutral-300 text-neutral-600 hover:text-neutral-900 hover:bg-neutral-200/60'
             }`}
           >
             Semua 13 Meja
@@ -164,8 +184,12 @@ export const TableQRManager: React.FC<TableQRManagerProps> = ({ onSelectTableFor
               onClick={() => setSelectedTable(tbl)}
               className={`px-3 py-1.5 text-xs font-bold rounded-xl transition-all whitespace-nowrap border ${
                 selectedTable === tbl
-                  ? 'bg-amber-500/20 border-amber-500 text-amber-300 shadow-xs'
-                  : 'bg-neutral-800/80 border-neutral-700/80 text-neutral-400 hover:text-neutral-200'
+                  ? isDark
+                    ? 'bg-amber-500/20 border-amber-500 text-amber-300 shadow-xs'
+                    : 'bg-amber-100 border-amber-400 text-amber-900 shadow-xs'
+                  : isDark
+                  ? 'bg-neutral-800/80 border-neutral-700/80 text-neutral-400 hover:text-neutral-200'
+                  : 'bg-neutral-100 border-neutral-300 text-neutral-600 hover:text-neutral-900 hover:bg-neutral-200/60'
               }`}
             >
               {tbl}
@@ -174,11 +198,15 @@ export const TableQRManager: React.FC<TableQRManagerProps> = ({ onSelectTableFor
         </div>
 
         {/* Tips Box */}
-        <div className="p-3 bg-neutral-800/50 border border-neutral-800 rounded-2xl flex items-start gap-2.5 text-[11px] text-neutral-400">
-          <Smartphone className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
+        <div className={`p-3 border rounded-2xl flex items-start gap-2.5 text-[11px] ${
+          isDark
+            ? 'bg-neutral-800/50 border-neutral-800 text-neutral-400'
+            : 'bg-amber-50/70 border-amber-200 text-neutral-700'
+        }`}>
+          <Smartphone className={`w-4 h-4 shrink-0 mt-0.5 ${isDark ? 'text-amber-400' : 'text-amber-600'}`} />
           <div>
-            <span className="font-bold text-neutral-200">Cara Kerja QR: </span>
-            Ketika tamu memindai QR code ini dengan kamera HP (iOS Camera atau Google Lens di Android), menu digital Legend Resto akan langsung terbuka dengan <span className="text-amber-300 font-semibold">nomor meja yang sudah terkunci otomatis</span>. Tamu tidak perlu repot mengetik nomor meja lagi!
+            <span className={`font-bold ${isDark ? 'text-neutral-200' : 'text-neutral-900'}`}>Cara Kerja QR: </span>
+            Ketika tamu memindai QR code ini dengan kamera HP (iOS Camera atau Google Lens di Android), menu digital Legend Resto akan langsung terbuka dengan <span className={`font-semibold ${isDark ? 'text-amber-300' : 'text-amber-800'}`}>nomor meja yang sudah terkunci otomatis</span>. Tamu tidak perlu repot mengetik nomor meja lagi!
           </div>
         </div>
       </div>
@@ -286,14 +314,24 @@ export const TableQRManager: React.FC<TableQRManagerProps> = ({ onSelectTableFor
               </div>
 
               {/* Non-Print Interactive Action Buttons */}
-              <div className="no-print mt-4 pt-3 border-t border-neutral-800 w-full flex items-center justify-center gap-2">
+              <div className={`no-print mt-4 pt-3 border-t w-full flex items-center justify-center gap-2 ${
+                printTheme === 'lounge' ? 'border-neutral-800' : 'border-neutral-200'
+              }`}>
                 <button
                   type="button"
                   onClick={() => handleCopyLink(tbl)}
-                  className="px-2.5 py-1.5 bg-neutral-800 hover:bg-neutral-700 text-neutral-300 hover:text-white rounded-xl text-[10px] font-semibold flex items-center gap-1 border border-neutral-700 transition-colors"
+                  className={`px-2.5 py-1.5 rounded-xl text-[10px] font-semibold flex items-center gap-1 border transition-colors ${
+                    printTheme === 'lounge'
+                      ? 'bg-neutral-800 hover:bg-neutral-700 text-neutral-300 hover:text-white border-neutral-700'
+                      : 'bg-neutral-100 hover:bg-neutral-200 text-neutral-700 hover:text-neutral-900 border-neutral-300'
+                  }`}
                   title="Salin Tautan QR Meja Ini"
                 >
-                  {isCopied ? <Check className="w-3 h-3 text-emerald-400" /> : <Copy className="w-3 h-3 text-amber-400" />}
+                  {isCopied ? (
+                    <Check className={`w-3 h-3 ${printTheme === 'lounge' ? 'text-emerald-400' : 'text-emerald-600'}`} />
+                  ) : (
+                    <Copy className={`w-3 h-3 ${printTheme === 'lounge' ? 'text-amber-400' : 'text-amber-600'}`} />
+                  )}
                   <span>{isCopied ? 'Tersalin!' : 'Salin Link'}</span>
                 </button>
 
@@ -301,7 +339,11 @@ export const TableQRManager: React.FC<TableQRManagerProps> = ({ onSelectTableFor
                   href={url}
                   target="_blank"
                   rel="noreferrer"
-                  className="px-2.5 py-1.5 bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 rounded-xl text-[10px] font-semibold flex items-center gap-1 border border-amber-500/30 transition-colors"
+                  className={`px-2.5 py-1.5 rounded-xl text-[10px] font-semibold flex items-center gap-1 border transition-colors ${
+                    printTheme === 'lounge'
+                      ? 'bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 border-amber-500/30'
+                      : 'bg-amber-100 hover:bg-amber-200/80 text-amber-900 border-amber-300'
+                  }`}
                   title="Buka Tampilan Tamu Meja Ini di Tab Baru"
                 >
                   <ExternalLink className="w-3 h-3" />

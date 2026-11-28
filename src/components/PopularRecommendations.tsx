@@ -4,10 +4,7 @@ import {
   Star,
   Plus,
   Check,
-  TrendingUp,
-  Sparkles,
-  UtensilsCrossed,
-  Coffee
+  TrendingUp
 } from 'lucide-react';
 import { motion } from 'framer-motion';
 import { LEGEND_MENU, MenuItem } from '../data/legendMenu';
@@ -105,15 +102,21 @@ export const PopularRecommendations: React.FC<PopularRecommendationsProps> = ({
         }`}
       >
         <div className="flex items-center gap-2">
-          <div className="w-7 h-7 rounded-lg bg-amber-500/20 text-amber-500 border border-amber-500/40 flex items-center justify-center shrink-0 shadow-sm">
+          <div className={`w-7 h-7 rounded-lg border flex items-center justify-center shrink-0 shadow-sm ${
+            isDark ? 'bg-amber-500/20 text-amber-500 border-amber-500/40' : 'bg-amber-100 text-amber-700 border-amber-300'
+          }`}>
             <Flame className="w-4 h-4 fill-amber-500 text-amber-500" />
           </div>
           <div>
             <div className="flex items-center gap-1.5">
-              <h2 className="text-xs font-black text-amber-500 font-serif tracking-wide uppercase">
+              <h2 className={`text-xs font-black font-serif tracking-wide uppercase ${isDark ? 'text-amber-500' : 'text-amber-800'}`}>
                 Rekomendasi Terlaris
               </h2>
-              <span className="flex items-center gap-1 text-[9px] font-bold text-amber-500 bg-amber-500/15 border border-amber-500/30 px-1.5 py-0.2 rounded-md">
+              <span className={`flex items-center gap-1 text-[9px] font-bold border px-1.5 py-0.2 rounded-md ${
+                isDark
+                  ? 'text-amber-500 bg-amber-500/15 border-amber-500/30'
+                  : 'text-amber-800 bg-amber-100 border-amber-300'
+              }`}>
                 <TrendingUp className="w-2.5 h-2.5" />
                 Trending
               </span>
@@ -128,10 +131,10 @@ export const PopularRecommendations: React.FC<PopularRecommendationsProps> = ({
       {/* Category Pills Filter */}
       <div className="flex items-center gap-1.5 pt-2.5 pb-2 overflow-x-auto no-scrollbar">
         {[
-          { id: 'terlaris', label: '🔥 Paling Favorit', icon: Sparkles },
-          { id: 'main_course', label: '🥩 Main Course', icon: UtensilsCrossed },
-          { id: 'beverages', label: '🍹 Minuman', icon: Coffee },
-          { id: 'snack', label: '🍟 Snack & Classic', icon: Flame },
+          { id: 'terlaris', label: 'Paling Favorit' },
+          { id: 'main_course', label: 'Main Course' },
+          { id: 'beverages', label: 'Minuman' },
+          { id: 'snack', label: 'Snack & Classic' },
         ].map((tab) => {
           const isActive = activeTab === tab.id;
           return (
@@ -191,11 +194,11 @@ export const PopularRecommendations: React.FC<PopularRecommendationsProps> = ({
                     </span>
                   ) : item.isPopular ? (
                     <span className="px-2 py-0.5 rounded-lg bg-amber-500 text-neutral-950 text-[9px] font-black shadow-sm">
-                      👑 Pilihan Favorit
+                      Pilihan Favorit
                     </span>
                   ) : (
                     <span className="px-2 py-0.5 rounded-lg bg-neutral-900/90 text-amber-300 border border-amber-500/30 text-[9px] font-bold">
-                      ⭐ Chef's Pick
+                      Chef's Pick
                     </span>
                   )}
                 </div>
@@ -236,7 +239,7 @@ export const PopularRecommendations: React.FC<PopularRecommendationsProps> = ({
                     <span className={`text-[9px] block -mb-0.5 ${isDark ? 'text-neutral-400' : 'text-neutral-500'}`}>
                       Harga
                     </span>
-                    <span className="text-xs font-black font-mono text-amber-500">
+                    <span className={`text-xs font-black font-mono ${isDark ? 'text-amber-500' : 'text-amber-700'}`}>
                       {formatRupiah(item.price)}
                     </span>
                   </div>

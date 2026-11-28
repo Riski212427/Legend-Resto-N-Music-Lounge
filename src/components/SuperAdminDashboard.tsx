@@ -1,4 +1,5 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
+import { QRCodeSVG } from 'qrcode.react';
 import {
   Crown,
   LayoutDashboard,
@@ -41,7 +42,11 @@ import {
   Info,
   Upload,
   QrCode,
-  FileSpreadsheet
+  FileSpreadsheet,
+  Mail,
+  Send,
+  Copy,
+  Loader2
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { OrderStore, StoreOrder } from '../data/orderStore';
@@ -49,6 +54,15 @@ import { LEGEND_MENU, MenuItem, MenuStore } from '../data/legendMenu';
 import { TableQRManager } from './TableQRManager';
 import { printHtmlContent } from '../utils/printHelper';
 import { useTheme } from '../utils/theme';
+import { RESTO_INFO } from '../data/restoInfo';
+import {
+  getReceiptScriptUrl,
+  saveReceiptScriptUrl,
+  isValidAppsScriptUrl,
+  sendReceiptViaAppsScript,
+  GOOGLE_APPS_SCRIPT_CODE
+} from '../utils/emailReceipt';
+import { downloadStaticQrisPng } from '../utils/qrisDownload';
 
 interface SuperAdminDashboardProps {
   onBackToCustomer: () => void;
@@ -74,6 +88,18 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
 
   // In-app modals state
   const [isResetModalOpen, setIsResetModalOpen] = useState(false);
+
+  // Google Apps Script E-Receipt Config State
+  const [receiptScriptUrl, setReceiptScriptUrl] = useState(() => getReceiptScriptUrl());
+  const [receiptScriptSaved, setReceiptScriptSaved] = useState(false);
+  const [testReceiptEmail, setTestReceiptEmail] = useState('');
+  const [isTestingReceiptEmail, setIsTestingReceiptEmail] = useState(false);
+  const [testReceiptFeedback, setTestReceiptFeedback] = useState<{
+    type: 'success' | 'error';
+    text: string;
+  } | null>(null);
+  const [copiedScriptCode, setCopiedScriptCode] = useState(false);
+  const [showScriptGuide, setShowScriptGuide] = useState(false);
   const [orderToVoid, setOrderToVoid] = useState<{ id: string; orderNumber: string } | null>(null);
   const [toastMsg, setToastMsg] = useState<string | null>(null);
 
@@ -118,6 +144,27 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
       return null;
     }
   });
+  const adminQrisWrapperRef = useRef<HTMLDivElement | null>(null);
+  const [isDownloadingAdminQris, setIsDownloadingAdminQris] = useState(false);
+
+  const handleDownloadAdminQris = async () => {
+    if (isDownloadingAdminQris) return;
+    setIsDownloadingAdminQris(true);
+    try {
+      const svgEl = adminQrisWrapperRef.current?.querySelector('svg') as SVGSVGElement | null;
+      const ok = await downloadStaticQrisPng({
+        svgElement: svgEl,
+        customQrisImage,
+      });
+      if (ok) {
+        showNotification('QRIS Statis Resto berhasil diunduh sebagai file PNG!');
+      } else {
+        showNotification('Gagal mengunduh QRIS Statis. Silakan coba lagi.');
+      }
+    } finally {
+      setIsDownloadingAdminQris(false);
+    }
+  };
 
   // Staff Credentials State: Username, Password & PIN
   const [superAdminUser, setSuperAdminUser] = useState<string>(() => {
@@ -551,8 +598,9 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
     const fullDoc = `
       <div style="font-family: system-ui, -apple-system, sans-serif; color: #111; max-width: 850px; margin: 0 auto;">
         <div style="border-bottom: 2px solid #000; padding-bottom: 12px; margin-bottom: 16px;">
-          <h2 style="margin: 0; font-size: 22px; text-transform: uppercase;">LEGEND RESTO & MUSIC LOUNGE</h2>
-          <p style="margin: 2px 0; font-size: 13px; color: #555;">LAPORAN FINANSIAL & REKAP OMZET OWNER</p>
+          <h2 style="margin: 0; font-size: 22px; text-transform: uppercase;">${RESTO_INFO.name}</h2>
+          <p style="margin: 2px 0; font-size: 13px; color: #555;">LAPORAN FINANSIAL &amp; REKAP OMZET OWNER</p>
+          <p style="margin: 2px 0; font-size: 11px; color: #555;">${RESTO_INFO.address} · Telp: ${RESTO_INFO.phone} · IG: ${RESTO_INFO.instagram}</p>
           <p style="margin: 2px 0; font-size: 11px; color: #777;">Dicetak pada: ${new Date().toLocaleString('id-ID')} | Total Transaksi: ${lunasOrders.length} Pesanan</p>
         </div>
 
@@ -675,20 +723,28 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
             <span className="hidden sm:inline">Layar Tamu</span>
           </button>
 
-          <div className="h-6 w-px bg-neutral-700 hidden sm:block" />
+          <div className={`h-6 w-px hidden sm:block ${isDark ? 'bg-neutral-700' : 'bg-neutral-300'}`} />
 
           <div>
             <div className="flex items-center gap-2">
-              <span className="text-base sm:text-lg font-black text-transparent bg-clip-text bg-gradient-to-r from-amber-400 via-amber-500 to-amber-400 uppercase font-serif tracking-wider">
+              <span className={`text-base sm:text-lg font-black uppercase font-serif tracking-wider ${
+                isDark
+                  ? 'text-transparent bg-clip-text bg-gradient-to-r from-amber-300 via-amber-400 to-amber-300'
+                  : 'text-amber-800'
+              }`}>
                 LEGEND RESTO
               </span>
-              <span className="px-2.5 py-0.5 bg-amber-500/20 border border-amber-500 text-amber-500 text-[11px] font-black rounded-lg uppercase tracking-wider flex items-center gap-1 shadow-sm">
-                <Crown className="w-3.5 h-3.5 fill-amber-500 text-amber-500" />
+              <span className={`px-2.5 py-0.5 border text-[11px] font-black rounded-lg uppercase tracking-wider flex items-center gap-1 shadow-sm ${
+                isDark
+                  ? 'bg-amber-500/20 border-amber-500 text-amber-400'
+                  : 'bg-amber-100 border-amber-400 text-amber-900'
+              }`}>
+                <Crown className={`w-3.5 h-3.5 ${isDark ? 'fill-amber-400 text-amber-400' : 'fill-amber-700 text-amber-700'}`} />
                 <span>Super Admin</span>
               </span>
             </div>
-            <div className="flex items-center gap-2 text-[11px] text-neutral-500">
-              <span className="text-emerald-500 font-semibold flex items-center gap-1">
+            <div className={`flex items-center gap-2 text-[11px] ${isDark ? 'text-neutral-400' : 'text-neutral-600'}`}>
+              <span className={`font-semibold flex items-center gap-1 ${isDark ? 'text-emerald-400' : 'text-emerald-700'}`}>
                 <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
                 Akses Penuh Owner & Manajer
               </span>
@@ -756,10 +812,10 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
               <DollarSign className="w-5 h-5" />
             </div>
             <div>
-              <span className="text-[10px] text-neutral-400 font-semibold uppercase tracking-wider block">
+              <span className={`text-[10px] font-semibold uppercase tracking-wider block ${isDark ? 'text-neutral-400' : 'text-neutral-600'}`}>
                 Total Omzet Resto
               </span>
-              <span className="text-sm sm:text-base font-black text-amber-500 font-mono tabular-nums">
+              <span className={`text-sm sm:text-base font-black font-mono tabular-nums ${isDark ? 'text-amber-400' : 'text-amber-700'}`}>
                 {formatRupiah(stats.totalOmzet)}
               </span>
             </div>
@@ -774,10 +830,10 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
               <CreditCard className="w-5 h-5" />
             </div>
             <div>
-              <span className="text-[10px] text-neutral-400 font-semibold uppercase tracking-wider block">
+              <span className={`text-[10px] font-semibold uppercase tracking-wider block ${isDark ? 'text-neutral-400' : 'text-neutral-600'}`}>
                 QRIS Terverifikasi
               </span>
-              <span className="text-sm sm:text-base font-black text-emerald-500 font-mono tabular-nums">
+              <span className={`text-sm sm:text-base font-black font-mono tabular-nums ${isDark ? 'text-emerald-400' : 'text-emerald-700'}`}>
                 {formatRupiah(stats.omzetQris)}
               </span>
             </div>
@@ -792,10 +848,10 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
               <Banknote className="w-5 h-5" />
             </div>
             <div>
-              <span className="text-[10px] text-neutral-400 font-semibold uppercase tracking-wider block">
+              <span className={`text-[10px] font-semibold uppercase tracking-wider block ${isDark ? 'text-neutral-400' : 'text-neutral-600'}`}>
                 Kasir Tunai
               </span>
-              <span className="text-sm sm:text-base font-black text-blue-500 font-mono tabular-nums">
+              <span className={`text-sm sm:text-base font-black font-mono tabular-nums ${isDark ? 'text-blue-400' : 'text-blue-700'}`}>
                 {formatRupiah(stats.omzetTunai)}
               </span>
             </div>
@@ -811,7 +867,7 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
             </div>
             <div className="min-w-0">
               <div className="flex items-center gap-1">
-                <span className="text-[10px] text-neutral-400 font-semibold uppercase tracking-wider block truncate">
+                <span className={`text-[10px] font-semibold uppercase tracking-wider block truncate ${isDark ? 'text-neutral-400' : 'text-neutral-600'}`}>
                   Rata-rata Tiket
                 </span>
                 {/* Tooltip explaining Rata-rata Tiket (AOV) */}
@@ -824,17 +880,17 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
                         : 'bg-white border-neutral-300 text-neutral-800'
                     }`}
                   >
-                    <p className="font-bold text-amber-500 mb-0.5">📌 Apa itu Rata-rata Tiket?</p>
+                    <p className={`font-bold mb-0.5 ${isDark ? 'text-amber-400' : 'text-amber-700'}`}>Apa itu Rata-rata Tiket?</p>
                     <p>
                       <strong>Average Order Value (AOV):</strong> Rata-rata nilai rupiah yang dibelanjakan tamu dalam satu kali pesan (Total Omzet ÷ Jumlah Tiket Selesai).
                     </p>
-                    <p className="mt-1 text-[10px] text-neutral-400">
+                    <p className={`mt-1 text-[10px] ${isDark ? 'text-neutral-400' : 'text-neutral-600'}`}>
                       Metrik ini berguna untuk mengukur daya beli pelanggan resto dan keberhasilan strategi penawaran menu.
                     </p>
                   </div>
                 </div>
               </div>
-              <span className="text-sm sm:text-base font-black text-purple-500 font-mono tabular-nums">
+              <span className={`text-sm sm:text-base font-black font-mono tabular-nums ${isDark ? 'text-purple-400' : 'text-purple-700'}`}>
                 {formatRupiah(stats.avgTicket)}
               </span>
             </div>
@@ -842,13 +898,15 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
         </div>
 
         {/* Tab Navigation Navigation Bar */}
-        <div className="flex items-center gap-2 overflow-x-auto no-scrollbar border-b border-neutral-700/50 pb-2">
+        <div className={`flex items-center gap-2 overflow-x-auto no-scrollbar border-b pb-2 ${
+          isDark ? 'border-neutral-800' : 'border-neutral-200'
+        }`}>
           {[
-            { id: 'laporan', label: '📊 Laporan Finansial & Omzet', count: stats.lunasCount },
-            { id: 'menu', label: '🍴 Manajemen Menu & Stok', count: menuCatalog.length },
-            { id: 'qrcodes', label: '🖨️ Pusat Cetak 13 QR Meja', count: 13 },
-            { id: 'antrean', label: '📋 Pantau Antrean & Void Tiket', count: orders.length },
-            { id: 'pengaturan', label: '⚙️ Pengaturan Akun & QRIS', count: null },
+            { id: 'laporan', label: 'Laporan Finansial & Omzet', count: stats.lunasCount },
+            { id: 'menu', label: 'Manajemen Menu & Stok', count: menuCatalog.length },
+            { id: 'qrcodes', label: 'Pusat Cetak 13 QR Meja', count: 13 },
+            { id: 'antrean', label: 'Pantau Antrean & Void Tiket', count: orders.length },
+            { id: 'pengaturan', label: 'Pengaturan Akun & QRIS', count: null },
           ].map((tab) => {
             const isActive = activeTab === tab.id;
             return (
@@ -892,12 +950,14 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
                 isDark ? 'bg-neutral-900 border-neutral-800' : 'bg-white border-neutral-200'
               }`}
             >
-              <div className="flex flex-col lg:flex-row items-start lg:items-center justify-between gap-4 pb-4 border-b border-neutral-700/50">
+              <div className={`flex flex-col lg:flex-row items-start lg:items-center justify-between gap-4 pb-4 border-b ${
+                isDark ? 'border-neutral-800' : 'border-neutral-200'
+              }`}>
                 <div>
-                  <h3 className="text-base sm:text-lg font-black text-amber-500 font-serif">
+                  <h3 className={`text-base sm:text-lg font-black font-serif ${isDark ? 'text-amber-400' : 'text-amber-800'}`}>
                     Dashboard Finansial & Tren Pendapatan Resto
                   </h3>
-                  <p className="text-xs text-neutral-400">
+                  <p className={`text-xs ${isDark ? 'text-neutral-400' : 'text-neutral-600'}`}>
                     Visualisasi omzet harian, mingguan, bulanan serta ringkasan penjualan untuk laporan owner.
                   </p>
                 </div>
@@ -906,7 +966,7 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
                   {/* Period Filter Toggle */}
                   <div
                     className={`flex items-center rounded-xl p-1 border text-xs ${
-                      isDark ? 'bg-neutral-800 border-neutral-700' : 'bg-neutral-200 border-neutral-300'
+                      isDark ? 'bg-neutral-800 border-neutral-700' : 'bg-neutral-100 border-neutral-300'
                     }`}
                   >
                     {[
@@ -921,7 +981,9 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
                         className={`px-3 py-1.5 rounded-lg font-bold transition-colors cursor-pointer ${
                           chartPeriod === p.id
                             ? 'bg-amber-500 text-neutral-950 shadow-xs'
-                            : 'text-neutral-400 hover:text-amber-500'
+                            : isDark
+                            ? 'text-neutral-400 hover:text-amber-400'
+                            : 'text-neutral-600 hover:text-amber-800'
                         }`}
                       >
                         {p.label}
@@ -956,11 +1018,11 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
               {/* Visual Interactive Bar Chart */}
               <div className="space-y-3 pt-2">
                 <div className="flex items-center justify-between text-xs">
-                  <span className="font-bold flex items-center gap-1.5 text-amber-500">
+                  <span className={`font-bold flex items-center gap-1.5 ${isDark ? 'text-amber-400' : 'text-amber-800'}`}>
                     <BarChart3 className="w-4 h-4" />
                     <span>Grafik Performa Penjualan ({chartPeriod === 'harian' ? 'Harian' : chartPeriod === 'mingguan' ? 'Mingguan' : 'Bulanan'})</span>
                   </span>
-                  <span className="text-[11px] text-neutral-400">
+                  <span className={`text-[11px] ${isDark ? 'text-neutral-400' : 'text-neutral-600'}`}>
                     Puncak Tertinggi: <strong>{formatRupiah(maxChartRevenue)}</strong>
                   </span>
                 </div>
@@ -977,11 +1039,13 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
                         {/* Hover Tooltip */}
                         <div className="opacity-0 group-hover:opacity-100 transition-opacity absolute -top-12 z-20 pointer-events-none bg-neutral-900 border border-amber-500/50 text-white text-[10px] p-1.5 rounded-lg shadow-xl text-center whitespace-nowrap">
                           <p className="font-bold text-amber-400">{formatRupiah(col.revenue)}</p>
-                          <p className="text-neutral-400">{col.orderCount} Tiket Transaksi</p>
+                          <p className="text-neutral-300">{col.orderCount} Tiket Transaksi</p>
                         </div>
 
                         {/* Bar */}
-                        <div className="w-full max-w-[48px] bg-neutral-800/80 rounded-t-xl overflow-hidden flex items-end">
+                        <div className={`w-full max-w-[48px] rounded-t-xl overflow-hidden flex items-end ${
+                          isDark ? 'bg-neutral-800/80' : 'bg-neutral-200/70'
+                        }`}>
                           <motion.div
                             initial={{ height: 0 }}
                             animate={{ height: `${heightPercent}%` }}
@@ -991,7 +1055,9 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
                         </div>
 
                         {/* Label */}
-                        <span className="text-[10px] font-bold text-neutral-400 mt-2 truncate w-full text-center">
+                        <span className={`text-[10px] font-bold mt-2 truncate w-full text-center ${
+                          isDark ? 'text-neutral-400' : 'text-neutral-600'
+                        }`}>
                           {col.dateStr}
                         </span>
                       </div>
@@ -1008,12 +1074,14 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
                     isDark ? 'bg-neutral-800/40 border-neutral-800' : 'bg-neutral-50 border-neutral-200'
                   }`}
                 >
-                  <div className="flex items-center justify-between pb-2 border-b border-neutral-700/50">
-                    <span className="text-xs font-bold text-amber-500 flex items-center gap-1.5">
+                  <div className={`flex items-center justify-between pb-2 border-b ${
+                    isDark ? 'border-neutral-700/50' : 'border-neutral-200'
+                  }`}>
+                    <span className={`text-xs font-bold flex items-center gap-1.5 ${isDark ? 'text-amber-400' : 'text-amber-800'}`}>
                       <Flame className="w-4 h-4 text-amber-500" />
                       <span>5 Menu Terlaris (Best Seller)</span>
                     </span>
-                    <span className="text-[10px] text-neutral-400">Berdasarkan kuantiti porsi</span>
+                    <span className={`text-[10px] ${isDark ? 'text-neutral-400' : 'text-neutral-600'}`}>Berdasarkan kuantiti porsi</span>
                   </div>
 
                   <div className="space-y-2.5">
@@ -1023,19 +1091,21 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
                       topSellingMenus.map((m, idx) => (
                         <div key={idx} className="space-y-1">
                           <div className="flex justify-between items-center text-xs">
-                            <span className="font-bold text-neutral-200 flex items-center gap-1.5">
-                              <span className="w-4 h-4 rounded-full bg-amber-500/20 text-amber-400 font-mono text-[10px] flex items-center justify-center font-bold">
+                            <span className={`font-bold flex items-center gap-1.5 ${isDark ? 'text-neutral-200' : 'text-neutral-900'}`}>
+                              <span className={`w-4 h-4 rounded-full font-mono text-[10px] flex items-center justify-center font-bold ${
+                                isDark ? 'bg-amber-500/20 text-amber-400' : 'bg-amber-100 text-amber-900'
+                              }`}>
                                 {idx + 1}
                               </span>
                               <span>{m.name}</span>
                             </span>
-                            <span className="font-mono text-[11px] text-amber-400 font-bold">
+                            <span className={`font-mono text-[11px] font-bold ${isDark ? 'text-amber-400' : 'text-amber-800'}`}>
                               {m.quantity} Porsi ({formatRupiah(m.revenue)})
                             </span>
                           </div>
-                          <div className="w-full bg-neutral-800 rounded-full h-1.5 overflow-hidden">
+                          <div className={`w-full rounded-full h-1.5 overflow-hidden ${isDark ? 'bg-neutral-800' : 'bg-neutral-200'}`}>
                             <div
-                              className="bg-amber-400 h-1.5 rounded-full"
+                              className="bg-amber-500 h-1.5 rounded-full"
                               style={{
                                 width: `${Math.min(100, Math.round((m.quantity / (topSellingMenus[0]?.quantity || 1)) * 100))}%`,
                               }}
@@ -1053,28 +1123,30 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
                     isDark ? 'bg-neutral-800/40 border-neutral-800' : 'bg-neutral-50 border-neutral-200'
                   }`}
                 >
-                  <div className="flex items-center justify-between pb-2 border-b border-neutral-700/50">
-                    <span className="text-xs font-bold text-amber-500 flex items-center gap-1.5">
+                  <div className={`flex items-center justify-between pb-2 border-b ${
+                    isDark ? 'border-neutral-700/50' : 'border-neutral-200'
+                  }`}>
+                    <span className={`text-xs font-bold flex items-center gap-1.5 ${isDark ? 'text-amber-400' : 'text-amber-800'}`}>
                       <CreditCard className="w-4 h-4 text-amber-500" />
                       <span>Distribusi Metode Pembayaran</span>
                     </span>
-                    <span className="text-[10px] text-neutral-400">QRIS Online vs Kasir Tunai</span>
+                    <span className={`text-[10px] ${isDark ? 'text-neutral-400' : 'text-neutral-600'}`}>QRIS Online vs Kasir Tunai</span>
                   </div>
 
                   <div className="space-y-3 pt-1">
                     {/* QRIS bar */}
                     <div>
                       <div className="flex justify-between text-xs mb-1">
-                        <span className="text-emerald-400 font-bold flex items-center gap-1">
+                        <span className={`font-bold flex items-center gap-1 ${isDark ? 'text-emerald-400' : 'text-emerald-700'}`}>
                           <span>QRIS Online (BCA/GoPay/OVO/ShopeePay)</span>
                         </span>
-                        <span className="font-mono font-bold text-emerald-400">
+                        <span className={`font-mono font-bold ${isDark ? 'text-emerald-400' : 'text-emerald-700'}`}>
                           {formatRupiah(stats.omzetQris)} ({stats.totalOmzet > 0 ? Math.round((stats.omzetQris / stats.totalOmzet) * 100) : 0}%)
                         </span>
                       </div>
-                      <div className="w-full bg-neutral-800 rounded-full h-2 overflow-hidden">
+                      <div className={`w-full rounded-full h-2 overflow-hidden ${isDark ? 'bg-neutral-800' : 'bg-neutral-200'}`}>
                         <div
-                          className="bg-emerald-400 h-2 rounded-full"
+                          className="bg-emerald-500 h-2 rounded-full"
                           style={{
                             width: `${stats.totalOmzet > 0 ? Math.round((stats.omzetQris / stats.totalOmzet) * 100) : 50}%`,
                           }}
@@ -1085,16 +1157,16 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
                     {/* Tunai Kasir bar */}
                     <div>
                       <div className="flex justify-between text-xs mb-1">
-                        <span className="text-blue-400 font-bold flex items-center gap-1">
+                        <span className={`font-bold flex items-center gap-1 ${isDark ? 'text-blue-400' : 'text-blue-700'}`}>
                           <span>Bayar Langsung di Kasir (Tunai / EDC)</span>
                         </span>
-                        <span className="font-mono font-bold text-blue-400">
+                        <span className={`font-mono font-bold ${isDark ? 'text-blue-400' : 'text-blue-700'}`}>
                           {formatRupiah(stats.omzetTunai)} ({stats.totalOmzet > 0 ? Math.round((stats.omzetTunai / stats.totalOmzet) * 100) : 0}%)
                         </span>
                       </div>
-                      <div className="w-full bg-neutral-800 rounded-full h-2 overflow-hidden">
+                      <div className={`w-full rounded-full h-2 overflow-hidden ${isDark ? 'bg-neutral-800' : 'bg-neutral-200'}`}>
                         <div
-                          className="bg-blue-400 h-2 rounded-full"
+                          className="bg-blue-500 h-2 rounded-full"
                           style={{
                             width: `${stats.totalOmzet > 0 ? Math.round((stats.omzetTunai / stats.totalOmzet) * 100) : 50}%`,
                           }}
@@ -1102,8 +1174,12 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
                       </div>
                     </div>
 
-                    <div className="p-2.5 rounded-xl bg-amber-500/10 border border-amber-500/20 text-[11px] text-amber-300 leading-relaxed">
-                      💡 <strong>Insight Finansial:</strong> Pembayaran non-tunai (QRIS) mempercepat perputaran meja (*table turnover*) dan meminimalisir selisih uang kembalian pada kasir.
+                    <div className={`p-2.5 rounded-xl border text-[11px] leading-relaxed ${
+                      isDark
+                        ? 'bg-amber-500/10 border-amber-500/20 text-amber-300'
+                        : 'bg-amber-50 border-amber-300 text-amber-900'
+                    }`}>
+                      <strong>Insight Finansial:</strong> Pembayaran non-tunai (QRIS) mempercepat perputaran meja (*table turnover*) dan meminimalisir selisih uang kembalian pada kasir.
                     </div>
                   </div>
                 </div>
@@ -1112,7 +1188,7 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
               {/* Transactions Audit Table */}
               <div className="pt-2 space-y-3">
                 <div className="flex items-center justify-between">
-                  <h4 className="text-xs font-bold uppercase tracking-wider text-neutral-400">
+                  <h4 className={`text-xs font-bold uppercase tracking-wider ${isDark ? 'text-neutral-400' : 'text-neutral-700'}`}>
                     Rincian Audit Seluruh Transaksi Lunas
                   </h4>
                   <span className="text-xs text-neutral-500 font-mono">
@@ -1120,11 +1196,11 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
                   </span>
                 </div>
 
-                <div className="overflow-x-auto rounded-2xl border border-neutral-700/60">
+                <div className={`overflow-x-auto rounded-2xl border ${isDark ? 'border-neutral-700/60' : 'border-neutral-200'}`}>
                   <table className="w-full text-left text-xs">
                     <thead
                       className={`uppercase text-[10px] font-bold ${
-                        isDark ? 'bg-neutral-800/80 text-neutral-400' : 'bg-neutral-200 text-neutral-700'
+                        isDark ? 'bg-neutral-800/80 text-neutral-400' : 'bg-neutral-100 text-neutral-700'
                       }`}
                     >
                       <tr>
@@ -1138,60 +1214,68 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
                         <th className="p-3 text-center">Status</th>
                       </tr>
                     </thead>
-                    <tbody className="divide-y divide-neutral-700/50">
+                    <tbody className={`divide-y ${isDark ? 'divide-neutral-700/50' : 'divide-neutral-200'}`}>
                       {orders
                         .filter((o) => o.isPaid || o.status === 'lunas')
                         .map((o) => (
                           <tr
                             key={o.id}
                             className={`transition-colors ${
-                              isDark ? 'hover:bg-neutral-800/40' : 'hover:bg-neutral-100'
+                              isDark ? 'hover:bg-neutral-800/40' : 'hover:bg-neutral-50'
                             }`}
                           >
-                            <td className="p-3 font-mono font-bold text-amber-500">{o.orderNumber}</td>
+                            <td className={`p-3 font-mono font-bold ${isDark ? 'text-amber-400' : 'text-amber-700'}`}>{o.orderNumber}</td>
                             <td className="p-3">
-                              <strong className="block text-neutral-200">{o.tableNumber}</strong>
-                              <span className="text-[11px] text-neutral-400">{o.customerName}</span>
+                              <strong className={`block ${isDark ? 'text-neutral-200' : 'text-neutral-900'}`}>{o.tableNumber}</strong>
+                              <span className={`text-[11px] ${isDark ? 'text-neutral-400' : 'text-neutral-600'}`}>{o.customerName}</span>
                             </td>
-                            <td className="p-3 font-mono text-[11px] text-neutral-400">
-                              {o.customerEmail || <span className="text-neutral-600">-</span>}
+                            <td className={`p-3 font-mono text-[11px] ${isDark ? 'text-neutral-400' : 'text-neutral-600'}`}>
+                              {o.customerEmail || <span className="text-neutral-500">-</span>}
                             </td>
-                            <td className="p-3 text-neutral-400">
+                            <td className={`p-3 ${isDark ? 'text-neutral-400' : 'text-neutral-600'}`}>
                               {new Date(o.timestamp).toLocaleTimeString('id-ID', {
                                 hour: '2-digit',
                                 minute: '2-digit',
                               })}{' '}
                               WIB
                             </td>
-                            <td className="p-3 text-neutral-300">
+                            <td className={`p-3 ${isDark ? 'text-neutral-300' : 'text-neutral-800'}`}>
                               <div>
                                 <span>
                                   {o.items.length} Menu ({o.items.map((i) => i.menu.name).slice(0, 2).join(', ')}
                                   {o.items.length > 2 ? '...' : ''})
                                 </span>
                                 {o.notes && (
-                                  <span className="block text-[10px] text-amber-400/90 font-medium italic mt-0.5">
-                                    💬 "{o.notes}"
+                                  <span className={`block text-[10px] font-medium italic mt-0.5 ${isDark ? 'text-amber-400/90' : 'text-amber-700'}`}>
+                                    "{o.notes}"
                                   </span>
                                 )}
                               </div>
                             </td>
                             <td className="p-3">
                               <span
-                                className={`px-2 py-0.5 rounded-md font-bold text-[10px] ${
+                                className={`px-2 py-0.5 rounded-md font-bold text-[10px] border ${
                                   o.paymentMethod?.toLowerCase().includes('qris')
-                                    ? 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/30'
-                                    : 'bg-blue-500/20 text-blue-400 border border-blue-500/30'
+                                    ? isDark
+                                      ? 'bg-emerald-500/20 text-emerald-400 border-emerald-500/30'
+                                      : 'bg-emerald-100 text-emerald-800 border-emerald-300'
+                                    : isDark
+                                    ? 'bg-blue-500/20 text-blue-400 border-blue-500/30'
+                                    : 'bg-blue-100 text-blue-800 border-blue-300'
                                 }`}
                               >
                                 {o.paymentMethod}
                               </span>
                             </td>
-                            <td className="p-3 font-mono font-black text-amber-500 text-right">
+                            <td className={`p-3 font-mono font-black text-right ${isDark ? 'text-amber-400' : 'text-amber-800'}`}>
                               {formatRupiah(o.total)}
                             </td>
                             <td className="p-3 text-center">
-                              <span className="px-2.5 py-1 rounded-full text-[10px] font-black bg-emerald-500/20 text-emerald-400 border border-emerald-500/40">
+                              <span className={`px-2.5 py-1 rounded-full text-[10px] font-black border ${
+                                isDark
+                                  ? 'bg-emerald-500/20 text-emerald-400 border-emerald-500/40'
+                                  : 'bg-emerald-100 text-emerald-800 border-emerald-300'
+                              }`}>
                                 LUNAS ✓
                               </span>
                             </td>
@@ -1213,17 +1297,23 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
                 isDark ? 'bg-neutral-900 border-neutral-800' : 'bg-white border-neutral-200'
               }`}
             >
-              <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 pb-3 border-b border-neutral-700/50">
+              <div className={`flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 pb-3 border-b ${
+                isDark ? 'border-neutral-700/50' : 'border-neutral-200'
+              }`}>
                 <div>
-                  <h3 className="text-base sm:text-lg font-black text-amber-500 font-serif">
+                  <h3 className={`text-base sm:text-lg font-black font-serif ${isDark ? 'text-amber-400' : 'text-amber-800'}`}>
                     Katalog Menu & Manajemen Stok Restoran
                   </h3>
-                  <p className="text-xs text-neutral-400">
+                  <p className={`text-xs ${isDark ? 'text-neutral-400' : 'text-neutral-600'}`}>
                     Tambah menu baru, ubah harga & foto, atur status stok habis, atau hapus menu.
                   </p>
                 </div>
                 <div className="flex items-center gap-2">
-                  <span className="px-3 py-1 bg-amber-500/15 border border-amber-500/30 text-amber-500 text-xs font-bold rounded-xl">
+                  <span className={`px-3 py-1 border text-xs font-bold rounded-xl ${
+                    isDark
+                      ? 'bg-amber-500/15 border-amber-500/30 text-amber-400'
+                      : 'bg-amber-100 border-amber-300 text-amber-900'
+                  }`}>
                     {soldOutItemIds.length} Menu Habis
                   </span>
                   {/* Button Tambah Menu Baru */}
@@ -1272,7 +1362,7 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
                           ? 'bg-amber-500 text-neutral-950 border-amber-400 shadow-sm'
                           : isDark
                           ? 'bg-neutral-800 border-neutral-700 text-neutral-400 hover:text-neutral-200'
-                          : 'bg-neutral-200 border-neutral-300 text-neutral-700 hover:text-neutral-900'
+                          : 'bg-neutral-100 border-neutral-300 text-neutral-700 hover:text-neutral-900 hover:bg-neutral-200/70'
                       }`}
                     >
                       {cat.label}
@@ -1290,7 +1380,9 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
                       key={item.id}
                       className={`p-3.5 rounded-2xl border transition-all flex flex-col justify-between gap-3 ${
                         isSoldOut
-                          ? 'bg-neutral-900/60 border-rose-500/30 opacity-75'
+                          ? isDark
+                            ? 'bg-neutral-900/60 border-rose-500/30 opacity-75'
+                            : 'bg-rose-50/70 border-rose-300 opacity-85'
                           : isDark
                           ? 'bg-neutral-800/80 border-neutral-700/80 hover:border-amber-500/40'
                           : 'bg-white border-neutral-200 shadow-xs hover:border-amber-500/40'
@@ -1303,23 +1395,27 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
                             'https://images.unsplash.com/photo-1544025162-d76694265947?w=600&auto=format&fit=crop&q=80'
                           }
                           alt={item.name}
-                          className="w-14 h-14 rounded-xl object-cover shrink-0 border border-neutral-700"
+                          className={`w-14 h-14 rounded-xl object-cover shrink-0 border ${
+                            isDark ? 'border-neutral-700' : 'border-neutral-200'
+                          }`}
                         />
                         <div className="min-w-0 flex-1">
-                          <strong className="text-xs font-bold text-neutral-200 block truncate">
+                          <strong className={`text-xs font-bold block truncate ${isDark ? 'text-neutral-200' : 'text-neutral-900'}`}>
                             {item.name}
                           </strong>
-                          <span className="text-xs text-amber-500 font-mono font-bold block mt-0.5">
+                          <span className={`text-xs font-mono font-bold block mt-0.5 ${isDark ? 'text-amber-400' : 'text-amber-700'}`}>
                             {formatRupiah(item.price)}
                           </span>
-                          <span className="text-[10px] text-neutral-400 block truncate mt-0.5">
+                          <span className={`text-[10px] block truncate mt-0.5 ${isDark ? 'text-neutral-400' : 'text-neutral-600'}`}>
                             {item.subCategory || item.category}
                           </span>
                         </div>
                       </div>
 
                       {/* Card Actions: Toggle Stock, Edit, Delete */}
-                      <div className="flex items-center justify-between gap-2 pt-2 border-t border-neutral-700/50">
+                      <div className={`flex items-center justify-between gap-2 pt-2 border-t ${
+                        isDark ? 'border-neutral-700/50' : 'border-neutral-200'
+                      }`}>
                         {/* Stock Toggle Button */}
                         <button
                           type="button"
@@ -1327,7 +1423,9 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
                           className={`px-2.5 py-1 rounded-xl text-[10px] font-black shrink-0 transition-all cursor-pointer shadow-xs ${
                             isSoldOut
                               ? 'bg-rose-500 text-white hover:bg-rose-400'
-                              : 'bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-400 border border-emerald-500/40'
+                              : isDark
+                              ? 'bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-400 border border-emerald-500/40'
+                              : 'bg-emerald-100 hover:bg-emerald-200 text-emerald-800 border border-emerald-300'
                           }`}
                           title="Klik untuk ubah ketersediaan menu"
                         >
@@ -1338,7 +1436,11 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
                           <button
                             type="button"
                             onClick={() => handleOpenEditMenuModal(item)}
-                            className="p-1.5 bg-neutral-800 hover:bg-neutral-700 text-amber-400 rounded-lg border border-neutral-700 transition-colors"
+                            className={`p-1.5 rounded-lg border transition-colors cursor-pointer ${
+                              isDark
+                                ? 'bg-neutral-800 hover:bg-neutral-700 text-amber-400 border-neutral-700'
+                                : 'bg-amber-100 hover:bg-amber-200 text-amber-800 border-amber-300'
+                            }`}
                             title="Edit menu"
                           >
                             <Edit3 className="w-3.5 h-3.5" />
@@ -1346,7 +1448,11 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
                           <button
                             type="button"
                             onClick={() => setMenuItemToDelete(item)}
-                            className="p-1.5 bg-rose-500/10 hover:bg-rose-500/20 text-rose-400 rounded-lg border border-rose-500/30 transition-colors"
+                            className={`p-1.5 rounded-lg border transition-colors cursor-pointer ${
+                              isDark
+                                ? 'bg-rose-500/10 hover:bg-rose-500/20 text-rose-400 border-rose-500/30'
+                                : 'bg-rose-50 hover:bg-rose-100 text-rose-700 border-rose-300'
+                            }`}
                             title="Hapus menu"
                           >
                             <Trash2 className="w-3.5 h-3.5" />
@@ -1376,12 +1482,14 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
                 isDark ? 'bg-neutral-900 border-neutral-800' : 'bg-white border-neutral-200'
               }`}
             >
-              <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 pb-3 border-b border-neutral-700/50">
+              <div className={`flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 pb-3 border-b ${
+                isDark ? 'border-neutral-700/50' : 'border-neutral-200'
+              }`}>
                 <div>
-                  <h3 className="text-base sm:text-lg font-black text-amber-500 font-serif">
+                  <h3 className={`text-base sm:text-lg font-black font-serif ${isDark ? 'text-amber-400' : 'text-amber-800'}`}>
                     Monitor Antrean & Pembatalan / Void Tiket
                   </h3>
-                  <p className="text-xs text-neutral-400">
+                  <p className={`text-xs ${isDark ? 'text-neutral-400' : 'text-neutral-600'}`}>
                     Super Admin dapat memantau status pesanan dan membatalkan/void tiket jika ada kendala di restoran.
                   </p>
                 </div>
@@ -1411,36 +1519,50 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
                     }`}
                   >
                     <div className="flex items-center gap-3">
-                      <div className="w-10 h-10 rounded-xl bg-amber-500/15 border border-amber-500/40 text-amber-500 flex items-center justify-center font-mono font-bold text-xs shrink-0">
+                      <div className={`w-10 h-10 rounded-xl border flex items-center justify-center font-mono font-bold text-xs shrink-0 ${
+                        isDark
+                          ? 'bg-amber-500/15 border-amber-500/40 text-amber-400'
+                          : 'bg-amber-100 border-amber-300 text-amber-900'
+                      }`}>
                         {ord.tableNumber.replace('Meja ', '')}
                       </div>
                       <div>
-                        <div className="flex items-center gap-2">
-                          <strong className="text-sm font-bold text-neutral-200">{ord.tableNumber}</strong>
-                          <span className="text-xs font-mono font-bold text-amber-500">{ord.orderNumber}</span>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <strong className={`text-sm font-bold ${isDark ? 'text-neutral-200' : 'text-neutral-900'}`}>{ord.tableNumber}</strong>
+                          <span className={`text-xs font-mono font-bold ${isDark ? 'text-amber-400' : 'text-amber-700'}`}>{ord.orderNumber}</span>
                           <span
-                            className={`px-2 py-0.5 rounded-md text-[10px] font-bold ${
-                              ord.status === 'lunas'
-                                ? 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/30'
-                                : ord.status === 'siap'
-                                ? 'bg-emerald-500/20 text-emerald-400'
+                            className={`px-2 py-0.5 rounded-md text-[10px] font-bold border ${
+                              ord.status === 'lunas' || ord.status === 'siap'
+                                ? isDark
+                                  ? 'bg-emerald-500/20 text-emerald-400 border-emerald-500/30'
+                                  : 'bg-emerald-100 text-emerald-800 border-emerald-300'
                                 : ord.status === 'dimasak'
-                                ? 'bg-amber-500/20 text-amber-500'
+                                ? isDark
+                                  ? 'bg-amber-500/20 text-amber-400 border-amber-500/30'
+                                  : 'bg-amber-100 text-amber-900 border-amber-300'
                                 : ord.status === 'batal'
-                                ? 'bg-rose-500/20 text-rose-400'
-                                : 'bg-neutral-700 text-neutral-300'
+                                ? isDark
+                                  ? 'bg-rose-500/20 text-rose-400 border-rose-500/30'
+                                  : 'bg-rose-100 text-rose-800 border-rose-300'
+                                : isDark
+                                ? 'bg-neutral-700 text-neutral-300 border-neutral-600'
+                                : 'bg-neutral-200 text-neutral-700 border-neutral-300'
                             }`}
                           >
                             Status: {ord.status.toUpperCase()}
                           </span>
                         </div>
-                        <p className="text-xs text-neutral-400 mt-0.5">
-                          Pelanggan: <strong className="text-neutral-200">{ord.customerName}</strong>
+                        <p className={`text-xs mt-0.5 ${isDark ? 'text-neutral-400' : 'text-neutral-600'}`}>
+                          Pelanggan: <strong className={isDark ? 'text-neutral-200' : 'text-neutral-900'}>{ord.customerName}</strong>
                           {ord.customerEmail && <span> ({ord.customerEmail})</span>} · {ord.items.length} Menu · Total:{' '}
-                          <strong className="font-mono text-amber-500">{formatRupiah(ord.total)}</strong> ({ord.paymentMethod})
+                          <strong className={`font-mono ${isDark ? 'text-amber-400' : 'text-amber-800'}`}>{formatRupiah(ord.total)}</strong> ({ord.paymentMethod})
                         </p>
                         {ord.notes && (
-                          <div className="mt-1.5 px-2.5 py-1 bg-amber-500/10 border border-amber-500/30 rounded-lg text-xs text-amber-400 flex items-center gap-1.5">
+                          <div className={`mt-1.5 px-2.5 py-1 border rounded-lg text-xs flex items-center gap-1.5 ${
+                            isDark
+                              ? 'bg-amber-500/10 border-amber-500/30 text-amber-300'
+                              : 'bg-amber-50 border-amber-300 text-amber-900'
+                          }`}>
                             <MessageSquareQuote className="w-3.5 h-3.5 text-amber-500 shrink-0" />
                             <span>
                               Catatan Khusus: <strong className="font-semibold italic">"{ord.notes}"</strong>
@@ -1448,8 +1570,8 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
                           </div>
                         )}
                         {ord.tableTransferHistory && ord.tableTransferHistory.length > 0 && (
-                          <div className="mt-1 text-[11px] text-amber-400/90 font-medium">
-                            ⚠️ Riwayat Pindah Meja: {ord.tableTransferHistory.map((h) => `${h.fromTable} ➔ ${h.toTable} (${h.time})`).join(', ')}
+                          <div className={`mt-1 text-[11px] font-medium ${isDark ? 'text-amber-400/90' : 'text-amber-800'}`}>
+                            Riwayat Pindah Meja: {ord.tableTransferHistory.map((h) => `${h.fromTable} ➔ ${h.toTable} (${h.time})`).join(', ')}
                           </div>
                         )}
                       </div>
@@ -1459,7 +1581,11 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
                       <button
                         type="button"
                         onClick={() => setOrderToVoid({ id: ord.id, orderNumber: ord.orderNumber })}
-                        className="px-3 py-1.5 bg-rose-500/15 hover:bg-rose-500/25 text-rose-400 hover:text-white border border-rose-500/40 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer shadow-xs active:scale-95"
+                        className={`px-3 py-1.5 border rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer shadow-xs active:scale-95 ${
+                          isDark
+                            ? 'bg-rose-500/15 hover:bg-rose-500/25 text-rose-400 hover:text-white border-rose-500/40'
+                            : 'bg-rose-50 hover:bg-rose-600 text-rose-700 hover:text-white border-rose-300'
+                        }`}
                         title="Hapus atau Void pesanan dari database"
                       >
                         <Trash2 className="w-3.5 h-3.5" />
@@ -1481,15 +1607,15 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
                 isDark ? 'bg-neutral-900 border-neutral-800' : 'bg-white border-neutral-200'
               }`}
             >
-              <div className="flex items-center gap-3 pb-3 border-b border-neutral-700/50">
+              <div className={`flex items-center gap-3 pb-3 border-b ${isDark ? 'border-neutral-700/50' : 'border-neutral-200'}`}>
                 <div className="w-10 h-10 rounded-2xl bg-amber-500/15 border border-amber-500/30 text-amber-500 flex items-center justify-center">
                   <Settings className="w-5 h-5" />
                 </div>
                 <div>
-                  <h3 className="text-base font-black text-amber-500 font-serif">
+                  <h3 className={`text-base font-black font-serif ${isDark ? 'text-amber-400' : 'text-amber-800'}`}>
                     Pengaturan Toko, Gambar QRIS & Kredensial Staf
                   </h3>
-                  <p className="text-xs text-neutral-400">
+                  <p className={`text-xs ${isDark ? 'text-neutral-400' : 'text-neutral-600'}`}>
                     Upload foto QRIS asli restoran, atur nama pengguna dan kata sandi Super Admin & Kasir.
                   </p>
                 </div>
@@ -1498,57 +1624,355 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
               {/* QRIS Upload Section */}
               <div
                 className={`p-4 border rounded-2xl space-y-3 ${
-                  isDark ? 'bg-neutral-800/60 border-neutral-700' : 'bg-neutral-50 border-neutral-300'
+                  isDark ? 'bg-neutral-800/60 border-neutral-700' : 'bg-neutral-50 border-neutral-200'
                 }`}
               >
-                <div className="flex items-center justify-between pb-2 border-b border-neutral-700/50">
-                  <div className="flex items-center gap-2 text-neutral-200 font-bold text-xs uppercase tracking-wider">
+                <div className={`flex items-center justify-between pb-2 border-b ${isDark ? 'border-neutral-700/50' : 'border-neutral-200'}`}>
+                  <div className={`flex items-center gap-2 font-bold text-xs uppercase tracking-wider ${
+                    isDark ? 'text-neutral-200' : 'text-neutral-900'
+                  }`}>
                     <QrCode className="w-4 h-4 text-amber-500" />
                     <span>Gambar Barcode QRIS Pembayaran Resto</span>
                   </div>
                   {customQrisImage && (
-                    <span className="text-[10px] text-emerald-400 font-bold bg-emerald-500/20 px-2 py-0.5 rounded-full border border-emerald-500/30">
+                    <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full border ${
+                      isDark
+                        ? 'text-emerald-400 bg-emerald-500/20 border-emerald-500/30'
+                        : 'text-emerald-800 bg-emerald-100 border-emerald-300'
+                    }`}>
                       QRIS Asli Aktif ✓
                     </span>
                   )}
                 </div>
 
-                <p className="text-xs text-neutral-400">
+                <p className={`text-xs ${isDark ? 'text-neutral-400' : 'text-neutral-600'}`}>
                   Unggah barcode QRIS asli restoran Anda (BCA, Mandiri, GoPay, OVO, DANA, ShopeePay, dll). Tamu akan melihat barcode ini di modal checkout saat memilih bayar QRIS.
                 </p>
 
                 <div className="flex flex-col sm:flex-row items-center gap-4 pt-1">
-                  <div className="w-36 h-36 rounded-2xl border-2 border-dashed border-amber-500/50 bg-neutral-900 p-2 flex items-center justify-center shrink-0 overflow-hidden shadow-inner">
+                  <div
+                    ref={adminQrisWrapperRef}
+                    className="w-36 h-36 rounded-2xl border-2 border-dashed border-amber-500/50 p-2 flex items-center justify-center shrink-0 overflow-hidden shadow-inner bg-white"
+                  >
                     {customQrisImage ? (
                       <img src={customQrisImage} alt="QRIS Resto" className="w-full h-full object-contain rounded-xl" />
                     ) : (
-                      <div className="text-center p-2">
-                        <QrCode className="w-10 h-10 mx-auto text-neutral-600 mb-1" />
-                        <span className="text-[9px] text-neutral-500 font-bold block">QRIS Standar (Bawaan Sistem)</span>
-                      </div>
+                      <QRCodeSVG
+                        value={RESTO_INFO.staticQrisPayload}
+                        size={120}
+                        level="M"
+                        includeMargin={false}
+                        bgColor="#ffffff"
+                        fgColor="#000000"
+                      />
                     )}
                   </div>
 
                   <div className="space-y-2 text-xs flex-1">
-                    <label className="inline-flex items-center gap-2 px-4 py-2 bg-amber-500 hover:bg-amber-400 text-neutral-950 font-bold rounded-xl cursor-pointer transition-colors shadow-sm">
-                      <Upload className="w-4 h-4" />
-                      <span>{customQrisImage ? 'Ganti Foto QRIS Asli' : 'Upload Foto QRIS Asli Toko'}</span>
-                      <input type="file" accept="image/*" onChange={handleUploadQris} className="hidden" />
-                    </label>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <label className="inline-flex items-center gap-2 px-4 py-2 bg-amber-500 hover:bg-amber-400 text-neutral-950 font-bold rounded-xl cursor-pointer transition-colors shadow-sm">
+                        <Upload className="w-4 h-4" />
+                        <span>{customQrisImage ? 'Ganti Foto QRIS Asli' : 'Upload Foto QRIS Asli Toko'}</span>
+                        <input type="file" accept="image/*" onChange={handleUploadQris} className="hidden" />
+                      </label>
+
+                      <button
+                        type="button"
+                        disabled={isDownloadingAdminQris}
+                        onClick={handleDownloadAdminQris}
+                        className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl font-bold border text-xs transition-colors cursor-pointer ${
+                          isDark
+                            ? 'bg-neutral-800 hover:bg-neutral-700 text-amber-300 border-amber-500/40'
+                            : 'bg-white hover:bg-amber-50 text-amber-800 border-amber-400'
+                        }`}
+                      >
+                        <Download className="w-4 h-4" />
+                        <span>{isDownloadingAdminQris ? 'Menyiapkan PNG...' : 'Unduh QRIS Statis (PNG)'}</span>
+                      </button>
+                    </div>
 
                     {customQrisImage && (
                       <button
                         type="button"
                         onClick={handleResetQris}
-                        className="block px-3 py-1.5 bg-neutral-800 hover:bg-neutral-700 text-rose-400 rounded-xl font-semibold border border-neutral-700 text-[11px] cursor-pointer"
+                        className={`block px-3 py-1.5 rounded-xl font-semibold border text-[11px] cursor-pointer ${
+                          isDark
+                            ? 'bg-neutral-800 hover:bg-neutral-700 text-rose-400 border-neutral-700'
+                            : 'bg-rose-50 hover:bg-rose-100 text-rose-700 border-rose-300'
+                        }`}
                       >
                         Reset ke QRIS Bawaan Resto
                       </button>
                     )}
-                    <p className="text-[10px] text-neutral-400 leading-tight">
+                    <p className={`text-[10px] leading-tight ${isDark ? 'text-neutral-400' : 'text-neutral-600'}`}>
                       Format: PNG / JPG / JPEG (Maks. 5MB). Otomatis disinkronkan ke seluruh tablet dan smartphone pelanggan.
                     </p>
                   </div>
+                </div>
+              </div>
+
+              {/* Google Apps Script Free E-Receipt Integration */}
+              <div
+                className={`p-4 border rounded-2xl space-y-3 ${
+                  isDark ? 'bg-neutral-800/60 border-neutral-700' : 'bg-neutral-50 border-neutral-200'
+                }`}
+              >
+                <div className={`flex flex-wrap items-center justify-between gap-2 pb-2 border-b ${
+                  isDark ? 'border-neutral-700/50' : 'border-neutral-200'
+                }`}>
+                  <div className={`flex items-center gap-2 font-bold text-xs uppercase tracking-wider ${
+                    isDark ? 'text-neutral-200' : 'text-neutral-900'
+                  }`}>
+                    <Mail className="w-4 h-4 text-amber-500" />
+                    <span>Kirim Struk ke Email Gratis (Google Apps Script)</span>
+                  </div>
+                  <span
+                    className={`text-[10px] font-bold px-2 py-0.5 rounded-full border ${
+                      isValidAppsScriptUrl(receiptScriptUrl)
+                        ? isDark
+                          ? 'text-emerald-400 bg-emerald-500/20 border-emerald-500/30'
+                          : 'text-emerald-800 bg-emerald-100 border-emerald-300'
+                        : isDark
+                        ? 'text-amber-400 bg-amber-500/15 border-amber-500/30'
+                        : 'text-amber-900 bg-amber-100 border-amber-300'
+                    }`}
+                  >
+                    {isValidAppsScriptUrl(receiptScriptUrl) ? 'Terhubung' : 'Belum Diatur'}
+                  </span>
+                </div>
+
+                <p className={`text-xs leading-relaxed ${isDark ? 'text-neutral-400' : 'text-neutral-600'}`}>
+                  Kirim struk pembayaran resmi langsung ke inbox email pelanggan gratis hingga 100 email/hari memakai akun Gmail Anda lewat Google Apps Script (tanpa server berbayar).
+                </p>
+
+                <div className="space-y-2">
+                  <label className={`text-[11px] font-semibold block ${isDark ? 'text-neutral-400' : 'text-neutral-700'}`}>
+                    URL Web App Google Apps Script (/exec):
+                  </label>
+                  <div className="flex flex-col sm:flex-row gap-2">
+                    <input
+                      type="url"
+                      value={receiptScriptUrl}
+                      onChange={(e) => {
+                        setReceiptScriptUrl(e.target.value);
+                        setReceiptScriptSaved(false);
+                      }}
+                      placeholder="https://script.google.com/macros/s/.../exec"
+                      className={`flex-1 px-3 py-2 border rounded-xl text-xs font-mono focus:outline-none focus:border-amber-500 ${
+                        isDark
+                          ? 'bg-neutral-900 border-neutral-700 text-neutral-100 placeholder:text-neutral-600'
+                          : 'bg-white border-neutral-300 text-neutral-900'
+                      }`}
+                    />
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const clean = receiptScriptUrl.trim();
+                        if (clean && !isValidAppsScriptUrl(clean)) {
+                          setTestReceiptFeedback({
+                            type: 'error',
+                            text: 'Format URL harus diakhiri /exec dari Google Apps Script Web App.',
+                          });
+                          return;
+                        }
+                        saveReceiptScriptUrl(clean);
+                        setReceiptScriptSaved(true);
+                        setTestReceiptFeedback(null);
+                        showNotification(
+                          clean
+                            ? 'URL Google Apps Script E-Receipt berhasil disimpan!'
+                            : 'URL Google Apps Script dikosongkan.'
+                        );
+                        setTimeout(() => setReceiptScriptSaved(false), 3000);
+                      }}
+                      className="px-4 py-2 bg-amber-500 hover:bg-amber-400 text-neutral-950 font-bold text-xs rounded-xl transition-colors cursor-pointer shrink-0"
+                    >
+                      {receiptScriptSaved ? 'Tersimpan' : 'Simpan URL'}
+                    </button>
+                  </div>
+                </div>
+
+                {/* Test Send Email Box */}
+                <div className={`pt-2 border-t space-y-2 ${isDark ? 'border-neutral-700/40' : 'border-neutral-200'}`}>
+                  <label className={`text-[11px] font-semibold block ${isDark ? 'text-neutral-400' : 'text-neutral-700'}`}>
+                    Uji Kirim Struk Percobaan:
+                  </label>
+                  <div className="flex flex-col sm:flex-row gap-2">
+                    <input
+                      type="email"
+                      value={testReceiptEmail}
+                      onChange={(e) => setTestReceiptEmail(e.target.value)}
+                      placeholder="Masukkan email tujuan tes (misal: nama@gmail.com)"
+                      className={`flex-1 px-3 py-2 border rounded-xl text-xs font-mono focus:outline-none focus:border-amber-500 ${
+                        isDark
+                          ? 'bg-neutral-900 border-neutral-700 text-neutral-100 placeholder:text-neutral-600'
+                          : 'bg-white border-neutral-300 text-neutral-900'
+                      }`}
+                    />
+                    <button
+                      type="button"
+                      disabled={isTestingReceiptEmail}
+                      onClick={async () => {
+                        setIsTestingReceiptEmail(true);
+                        setTestReceiptFeedback(null);
+                        const sampleOrder = {
+                          orderNumber: '#LEGEND-TEST',
+                          tableNumber: 'Meja 01',
+                          customerName: 'Tamu Percobaan',
+                          customerEmail: testReceiptEmail.trim(),
+                          items: [
+                            {
+                              menu: { name: 'Sate Kambing Legend', price: 70000 },
+                              quantity: 1,
+                              selectedOption: 'Sedang',
+                            },
+                            {
+                              menu: { name: 'Es Teh Manis Lounge', price: 15000 },
+                              quantity: 2,
+                            },
+                          ],
+                          total: 100000,
+                          time: '19:30 WIB',
+                          paymentMethod: 'QRIS Online',
+                          notes: 'Tes pengiriman struk via Google Apps Script',
+                        };
+                        const res = await sendReceiptViaAppsScript(sampleOrder, receiptScriptUrl);
+                        setIsTestingReceiptEmail(false);
+                        setTestReceiptFeedback({
+                          type: res.ok ? 'success' : 'error',
+                          text: res.message,
+                        });
+                      }}
+                      className={`px-4 py-2 border font-bold text-xs rounded-xl transition-colors flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-60 shrink-0 ${
+                        isDark
+                          ? 'bg-neutral-900 hover:bg-neutral-700 text-amber-400 border-amber-500/40'
+                          : 'bg-amber-100 hover:bg-amber-200 text-amber-900 border-amber-400'
+                      }`}
+                    >
+                      {isTestingReceiptEmail ? (
+                        <>
+                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                          <span>Mengirim...</span>
+                        </>
+                      ) : (
+                        <>
+                          <Send className="w-3.5 h-3.5" />
+                          <span>Kirim Email Tes</span>
+                        </>
+                      )}
+                    </button>
+                  </div>
+
+                  {testReceiptFeedback && (
+                    <div
+                      className={`p-2.5 rounded-xl border text-[11px] flex items-start gap-2 ${
+                        testReceiptFeedback.type === 'success'
+                          ? isDark
+                            ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-400'
+                            : 'bg-emerald-50 border-emerald-300 text-emerald-800'
+                          : isDark
+                          ? 'bg-rose-500/15 border-rose-500/40 text-rose-300'
+                          : 'bg-rose-50 border-rose-300 text-rose-700'
+                      }`}
+                    >
+                      {testReceiptFeedback.type === 'success' ? (
+                        <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5" />
+                      ) : (
+                        <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                      )}
+                      <span>{testReceiptFeedback.text}</span>
+                    </div>
+                  )}
+                </div>
+
+                {/* Toggle Guide & Copy Code.gs */}
+                <div className="pt-1">
+                  <button
+                    type="button"
+                    onClick={() => setShowScriptGuide((prev) => !prev)}
+                    className={`text-[11px] font-bold hover:underline flex items-center gap-1 cursor-pointer ${
+                      isDark ? 'text-amber-400' : 'text-amber-700'
+                    }`}
+                  >
+                    <Info className="w-3.5 h-3.5" />
+                    <span>
+                      {showScriptGuide
+                        ? 'Sembunyikan Panduan & Kode Google Apps Script'
+                        : 'Lihat Panduan & Salin Kode Google Apps Script'}
+                    </span>
+                  </button>
+
+                  {showScriptGuide && (
+                    <div
+                      className={`mt-2.5 p-3.5 rounded-xl border space-y-2.5 text-[11px] ${
+                        isDark
+                          ? 'bg-neutral-950/80 border-neutral-800 text-neutral-300'
+                          : 'bg-white border-neutral-300 text-neutral-700'
+                      }`}
+                    >
+                      <ol className="list-decimal list-inside space-y-1 leading-relaxed">
+                        <li>
+                          Buka <strong>script.google.com</strong> (login dengan akun Gmail resto) lalu klik <strong>New project</strong>.
+                        </li>
+                        <li>
+                          Di editor <code>Kode.gs</code>, tekan <strong>Ctrl + A</strong> lalu <strong>Backspace/Delete</strong> agar seluruh kode bawaan (termasuk tanda <code>{'}'}</code> terakhir dari <code>myFunction</code>) terhapus bersih, lalu tempel kode di bawah dan tekan <strong>Save</strong>.
+                        </li>
+                        <li>
+                          Klik <strong>Deploy</strong> &gt; <strong>New deployment</strong> &gt; pilih tipe <strong>Web app</strong> &gt; <strong>Execute as: Me</strong> &gt; <strong>Who has access: Anyone</strong> &gt; klik <strong>Deploy</strong> dan izinkan akses Gmail.
+                        </li>
+                        <li>
+                          Salin <strong>Web app URL</strong> (berakhiran <code>/exec</code>), tempel ke kolom di atas (atau ke env <code>VITE_RECEIPT_SCRIPT_URL</code> agar aktif otomatis di semua HP pelanggan).
+                        </li>
+                      </ol>
+
+                      <div className="flex items-center justify-between pt-1">
+                        <span className="font-mono text-[10px] text-neutral-500">Kode.gs</span>
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            try {
+                              if (navigator.clipboard?.writeText) {
+                                await navigator.clipboard.writeText(GOOGLE_APPS_SCRIPT_CODE);
+                              } else {
+                                throw new Error('Clipboard API unavailable');
+                              }
+                            } catch {
+                              const textarea = document.createElement('textarea');
+                              textarea.value = GOOGLE_APPS_SCRIPT_CODE;
+                              textarea.style.position = 'fixed';
+                              textarea.style.opacity = '0';
+                              document.body.appendChild(textarea);
+                              textarea.select();
+                              document.execCommand('copy');
+                              document.body.removeChild(textarea);
+                            }
+                            setCopiedScriptCode(true);
+                            setTimeout(() => setCopiedScriptCode(false), 2500);
+                          }}
+                          className={`px-2.5 py-1 border rounded-lg text-[10px] font-bold flex items-center gap-1 cursor-pointer ${
+                            isDark
+                              ? 'bg-amber-500/15 hover:bg-amber-500/25 text-amber-400 border-amber-500/30'
+                              : 'bg-amber-100 hover:bg-amber-200 text-amber-900 border-amber-300'
+                          }`}
+                        >
+                          {copiedScriptCode ? (
+                            <Check className={`w-3 h-3 ${isDark ? 'text-emerald-400' : 'text-emerald-700'}`} />
+                          ) : (
+                            <Copy className="w-3 h-3" />
+                          )}
+                          <span>{copiedScriptCode ? 'Kode Tersalin!' : 'Salin Kode Script'}</span>
+                        </button>
+                      </div>
+
+                      <pre className={`p-2.5 rounded-lg border text-[10px] font-mono overflow-x-auto leading-relaxed ${
+                        isDark
+                          ? 'bg-neutral-900 border-neutral-800 text-amber-200/90'
+                          : 'bg-neutral-100 border-neutral-300 text-neutral-800'
+                      }`}>
+                        {GOOGLE_APPS_SCRIPT_CODE}
+                      </pre>
+                    </div>
+                  )}
                 </div>
               </div>
 
@@ -1557,16 +1981,18 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
                 {/* Super Admin Credentials */}
                 <div
                   className={`p-4 border rounded-2xl space-y-3 ${
-                    isDark ? 'bg-neutral-800/60 border-amber-500/30' : 'bg-neutral-50 border-amber-500/40'
+                    isDark ? 'bg-neutral-800/60 border-amber-500/30' : 'bg-neutral-50 border-amber-300'
                   }`}
                 >
-                  <div className="flex items-center gap-2 text-amber-500 font-bold text-xs uppercase tracking-wider pb-2 border-b border-neutral-700/50">
-                    <Crown className="w-4 h-4 fill-amber-500" />
+                  <div className={`flex items-center gap-2 font-bold text-xs uppercase tracking-wider pb-2 border-b ${
+                    isDark ? 'text-amber-400 border-neutral-700/50' : 'text-amber-800 border-neutral-200'
+                  }`}>
+                    <Crown className="w-4 h-4 fill-amber-500 text-amber-500" />
                     <span>Akun Super Admin (Owner / Manajer)</span>
                   </div>
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     <div className="space-y-1">
-                      <label className="text-[11px] font-semibold text-neutral-400 flex items-center gap-1">
+                      <label className={`text-[11px] font-semibold flex items-center gap-1 ${isDark ? 'text-neutral-400' : 'text-neutral-700'}`}>
                         <User className="w-3 h-3 text-amber-500" />
                         <span>Username:</span>
                       </label>
@@ -1582,7 +2008,7 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
                       />
                     </div>
                     <div className="space-y-1">
-                      <label className="text-[11px] font-semibold text-neutral-400 flex items-center gap-1">
+                      <label className={`text-[11px] font-semibold flex items-center gap-1 ${isDark ? 'text-neutral-400' : 'text-neutral-700'}`}>
                         <Lock className="w-3 h-3 text-amber-500" />
                         <span>Password:</span>
                       </label>
@@ -1603,16 +2029,18 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
                 {/* Cashier Credentials */}
                 <div
                   className={`p-4 border rounded-2xl space-y-3 ${
-                    isDark ? 'bg-neutral-800/60 border-neutral-700' : 'bg-neutral-50 border-neutral-300'
+                    isDark ? 'bg-neutral-800/60 border-neutral-700' : 'bg-neutral-50 border-neutral-200'
                   }`}
                 >
-                  <div className="flex items-center gap-2 text-neutral-300 font-bold text-xs uppercase tracking-wider pb-2 border-b border-neutral-700/50">
+                  <div className={`flex items-center gap-2 font-bold text-xs uppercase tracking-wider pb-2 border-b ${
+                    isDark ? 'text-neutral-300 border-neutral-700/50' : 'text-neutral-800 border-neutral-200'
+                  }`}>
                     <Receipt className="w-4 h-4 text-amber-500" />
                     <span>Akun Kasir (POS & KDS Dapur)</span>
                   </div>
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     <div className="space-y-1">
-                      <label className="text-[11px] font-semibold text-neutral-400 flex items-center gap-1">
+                      <label className={`text-[11px] font-semibold flex items-center gap-1 ${isDark ? 'text-neutral-400' : 'text-neutral-700'}`}>
                         <User className="w-3 h-3 text-amber-500" />
                         <span>Username:</span>
                       </label>
@@ -1628,7 +2056,7 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
                       />
                     </div>
                     <div className="space-y-1">
-                      <label className="text-[11px] font-semibold text-neutral-400 flex items-center gap-1">
+                      <label className={`text-[11px] font-semibold flex items-center gap-1 ${isDark ? 'text-neutral-400' : 'text-neutral-700'}`}>
                         <Lock className="w-3 h-3 text-amber-500" />
                         <span>Password:</span>
                       </label>
@@ -1647,7 +2075,11 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
                 </div>
 
                 {credentialsSavedFeedback && (
-                  <div className="p-3 bg-emerald-500/15 border border-emerald-500/40 rounded-xl text-emerald-400 text-xs font-bold flex items-center gap-2">
+                  <div className={`p-3 border rounded-xl text-xs font-bold flex items-center gap-2 ${
+                    isDark
+                      ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-400'
+                      : 'bg-emerald-50 border-emerald-300 text-emerald-800'
+                  }`}>
                     <CheckCircle2 className="w-4 h-4 shrink-0" />
                     <span>Perubahan akun staf berhasil disimpan ke sistem!</span>
                   </div>
@@ -1672,13 +2104,17 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
                 <AlertTriangle className="w-4 h-4 shrink-0" />
                 <h4 className="text-xs font-bold uppercase tracking-wider">Zona Pengaturan Khusus Super Admin</h4>
               </div>
-              <p className="text-xs text-neutral-400 leading-relaxed">
+              <p className={`text-xs leading-relaxed ${isDark ? 'text-neutral-400' : 'text-neutral-600'}`}>
                 Fitur reset data demo telah dipindahkan sepenuhnya ke Super Admin. Kasir operasional tidak memiliki akses untuk mereset pesanan resto.
               </p>
               <button
                 type="button"
                 onClick={() => setIsResetModalOpen(true)}
-                className="px-4 py-2 bg-rose-500/20 hover:bg-rose-500/30 text-rose-400 border border-rose-500/40 rounded-xl text-xs font-bold transition-colors cursor-pointer active:scale-95"
+                className={`px-4 py-2 border rounded-xl text-xs font-bold transition-colors cursor-pointer active:scale-95 ${
+                  isDark
+                    ? 'bg-rose-500/20 hover:bg-rose-500/30 text-rose-400 border-rose-500/40'
+                    : 'bg-rose-50 hover:bg-rose-100 text-rose-700 border-rose-300'
+                }`}
               >
                 Reset Database Pesanan Demo
               </button>
@@ -1690,28 +2126,34 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
       {/* MODAL: TAMBAH / EDIT MENU */}
       <AnimatePresence>
         {isMenuModalOpen && (
-          <div className="fixed inset-0 z-50 bg-neutral-950/80 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className={`fixed inset-0 z-50 backdrop-blur-sm flex items-center justify-center p-4 ${
+            isDark ? 'bg-neutral-950/80' : 'bg-neutral-900/50'
+          }`}>
             <motion.div
               initial={{ opacity: 0, scale: 0.95, y: 15 }}
               animate={{ opacity: 1, scale: 1, y: 0 }}
               exit={{ opacity: 0, scale: 0.95 }}
               className={`border rounded-3xl p-6 max-w-lg w-full space-y-4 shadow-2xl ${
-                isDark ? 'bg-neutral-900 border-amber-500/40 text-neutral-100' : 'bg-white border-neutral-300 text-neutral-900'
+                isDark ? 'bg-neutral-900 border-amber-500/40 text-neutral-100' : 'bg-white border-neutral-200 text-neutral-900'
               }`}
             >
-              <div className="flex items-center justify-between pb-3 border-b border-neutral-700/50">
+              <div className={`flex items-center justify-between pb-3 border-b ${
+                isDark ? 'border-neutral-700/50' : 'border-neutral-200'
+              }`}>
                 <div className="flex items-center gap-2">
                   <span className="p-2 rounded-xl bg-amber-500/20 text-amber-500">
                     <UtensilsCrossed className="w-4 h-4" />
                   </span>
-                  <h3 className="text-sm font-black text-amber-500 uppercase tracking-wide">
+                  <h3 className={`text-sm font-black uppercase tracking-wide ${isDark ? 'text-amber-400' : 'text-amber-800'}`}>
                     {editingMenuItem ? 'Edit Menu Resto' : 'Tambah Menu Baru'}
                   </h3>
                 </div>
                 <button
                   type="button"
                   onClick={() => setIsMenuModalOpen(false)}
-                  className="p-1 text-neutral-400 hover:text-neutral-200 rounded-lg"
+                  className={`p-1 rounded-lg cursor-pointer ${
+                    isDark ? 'text-neutral-400 hover:text-neutral-200' : 'text-neutral-500 hover:text-neutral-900'
+                  }`}
                 >
                   <X className="w-5 h-5" />
                 </button>
@@ -1812,9 +2254,9 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
                     id="popularCheckbox"
                     checked={menuFormData.isPopular}
                     onChange={(e) => setMenuFormData({ ...menuFormData, isPopular: e.target.checked })}
-                    className="rounded border-neutral-700 text-amber-500 focus:ring-amber-500"
+                    className={`rounded text-amber-500 focus:ring-amber-500 ${isDark ? 'border-neutral-700' : 'border-neutral-300'}`}
                   />
-                  <label htmlFor="popularCheckbox" className="font-semibold text-neutral-300 cursor-pointer">
+                  <label htmlFor="popularCheckbox" className={`font-semibold cursor-pointer ${isDark ? 'text-neutral-300' : 'text-neutral-800'}`}>
                     Tandai sebagai Menu Favorit / Rekomendasi Resto
                   </label>
                 </div>
@@ -1823,7 +2265,11 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
                   <button
                     type="button"
                     onClick={() => setIsMenuModalOpen(false)}
-                    className="flex-1 py-2.5 bg-neutral-800 hover:bg-neutral-700 text-neutral-300 font-bold rounded-xl"
+                    className={`flex-1 py-2.5 font-bold rounded-xl cursor-pointer ${
+                      isDark
+                        ? 'bg-neutral-800 hover:bg-neutral-700 text-neutral-300'
+                        : 'bg-neutral-200 hover:bg-neutral-300 text-neutral-800'
+                    }`}
                   >
                     Batal
                   </button>
@@ -1843,27 +2289,37 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
       {/* MODAL: KONFIRMASI HAPUS MENU */}
       <AnimatePresence>
         {menuItemToDelete && (
-          <div className="fixed inset-0 z-50 bg-neutral-950/80 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className={`fixed inset-0 z-50 backdrop-blur-sm flex items-center justify-center p-4 ${
+            isDark ? 'bg-neutral-950/80' : 'bg-neutral-900/50'
+          }`}>
             <motion.div
               initial={{ opacity: 0, scale: 0.95 }}
               animate={{ opacity: 1, scale: 1 }}
               exit={{ opacity: 0, scale: 0.95 }}
-              className="bg-neutral-900 border border-rose-500/40 rounded-3xl p-6 max-w-sm w-full space-y-4 shadow-2xl text-center"
+              className={`border rounded-3xl p-6 max-w-sm w-full space-y-4 shadow-2xl text-center ${
+                isDark ? 'bg-neutral-900 border-rose-500/40 text-neutral-100' : 'bg-white border-rose-300 text-neutral-900'
+              }`}
             >
-              <div className="w-12 h-12 rounded-2xl bg-rose-500/20 text-rose-400 flex items-center justify-center mx-auto border border-rose-500/30">
+              <div className={`w-12 h-12 rounded-2xl flex items-center justify-center mx-auto border ${
+                isDark ? 'bg-rose-500/20 text-rose-400 border-rose-500/30' : 'bg-rose-100 text-rose-600 border-rose-300'
+              }`}>
                 <Trash2 className="w-6 h-6" />
               </div>
               <div>
-                <h3 className="text-base font-bold text-white">Hapus Menu Ini?</h3>
-                <p className="text-xs text-neutral-400 mt-1">
-                  Menu <strong className="text-amber-400">"{menuItemToDelete.name}"</strong> akan dihapus dari katalog restoran dan tidak akan terlihat lagi oleh pelanggan.
+                <h3 className={`text-base font-bold ${isDark ? 'text-white' : 'text-neutral-900'}`}>Hapus Menu Ini?</h3>
+                <p className={`text-xs mt-1 ${isDark ? 'text-neutral-400' : 'text-neutral-600'}`}>
+                  Menu <strong className={isDark ? 'text-amber-400' : 'text-amber-700'}>"{menuItemToDelete.name}"</strong> akan dihapus dari katalog restoran dan tidak akan terlihat lagi oleh pelanggan.
                 </p>
               </div>
               <div className="flex gap-2">
                 <button
                   type="button"
                   onClick={() => setMenuItemToDelete(null)}
-                  className="flex-1 py-2.5 bg-neutral-800 hover:bg-neutral-700 text-neutral-300 font-bold text-xs rounded-xl"
+                  className={`flex-1 py-2.5 font-bold text-xs rounded-xl cursor-pointer ${
+                    isDark
+                      ? 'bg-neutral-800 hover:bg-neutral-700 text-neutral-300'
+                      : 'bg-neutral-200 hover:bg-neutral-300 text-neutral-800'
+                  }`}
                 >
                   Batal
                 </button>
@@ -1882,18 +2338,24 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
 
       {/* MODAL: KONFIRMASI RESET PESANAN DEMO */}
       {isResetModalOpen && (
-        <div className="fixed inset-0 z-50 bg-neutral-950/80 backdrop-blur-sm flex items-center justify-center p-4">
+        <div className={`fixed inset-0 z-50 backdrop-blur-sm flex items-center justify-center p-4 ${
+          isDark ? 'bg-neutral-950/80' : 'bg-neutral-900/50'
+        }`}>
           <motion.div
             initial={{ opacity: 0, scale: 0.95 }}
             animate={{ opacity: 1, scale: 1 }}
-            className="bg-neutral-900 border border-amber-500/40 rounded-3xl p-6 max-w-sm w-full space-y-4 shadow-2xl text-center"
+            className={`border rounded-3xl p-6 max-w-sm w-full space-y-4 shadow-2xl text-center ${
+              isDark ? 'bg-neutral-900 border-amber-500/40 text-neutral-100' : 'bg-white border-amber-300 text-neutral-900'
+            }`}
           >
-            <div className="w-12 h-12 rounded-2xl bg-rose-500/20 text-rose-400 flex items-center justify-center mx-auto border border-rose-500/30">
+            <div className={`w-12 h-12 rounded-2xl flex items-center justify-center mx-auto border ${
+              isDark ? 'bg-rose-500/20 text-rose-400 border-rose-500/30' : 'bg-rose-100 text-rose-600 border-rose-300'
+            }`}>
               <RefreshCw className="w-6 h-6" />
             </div>
             <div>
-              <h3 className="text-base font-bold text-white">Reset Riwayat Pesanan?</h3>
-              <p className="text-xs text-neutral-400 mt-1">
+              <h3 className={`text-base font-bold ${isDark ? 'text-white' : 'text-neutral-900'}`}>Reset Riwayat Pesanan?</h3>
+              <p className={`text-xs mt-1 ${isDark ? 'text-neutral-400' : 'text-neutral-600'}`}>
                 Seluruh data pesanan berjalan akan dikembalikan ke data awal demo resto (Meja 01, Meja 03, Meja 07).
               </p>
             </div>
@@ -1901,7 +2363,11 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
               <button
                 type="button"
                 onClick={() => setIsResetModalOpen(false)}
-                className="flex-1 py-2.5 bg-neutral-800 hover:bg-neutral-700 text-neutral-300 font-bold text-xs rounded-xl"
+                className={`flex-1 py-2.5 font-bold text-xs rounded-xl cursor-pointer ${
+                  isDark
+                    ? 'bg-neutral-800 hover:bg-neutral-700 text-neutral-300'
+                    : 'bg-neutral-200 hover:bg-neutral-300 text-neutral-800'
+                }`}
               >
                 Batal
               </button>
@@ -1919,26 +2385,36 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
 
       {/* MODAL: KONFIRMASI HAPUS / VOID TIKET */}
       {orderToVoid && (
-        <div className="fixed inset-0 z-50 bg-neutral-950/80 backdrop-blur-sm flex items-center justify-center p-4">
+        <div className={`fixed inset-0 z-50 backdrop-blur-sm flex items-center justify-center p-4 ${
+          isDark ? 'bg-neutral-950/80' : 'bg-neutral-900/50'
+        }`}>
           <motion.div
             initial={{ opacity: 0, scale: 0.95 }}
             animate={{ opacity: 1, scale: 1 }}
-            className="bg-neutral-900 border border-rose-500/40 rounded-3xl p-6 max-w-sm w-full space-y-4 shadow-2xl text-center"
+            className={`border rounded-3xl p-6 max-w-sm w-full space-y-4 shadow-2xl text-center ${
+              isDark ? 'bg-neutral-900 border-rose-500/40 text-neutral-100' : 'bg-white border-rose-300 text-neutral-900'
+            }`}
           >
-            <div className="w-12 h-12 rounded-2xl bg-rose-500/20 text-rose-400 flex items-center justify-center mx-auto border border-rose-500/30">
+            <div className={`w-12 h-12 rounded-2xl flex items-center justify-center mx-auto border ${
+              isDark ? 'bg-rose-500/20 text-rose-400 border-rose-500/30' : 'bg-rose-100 text-rose-600 border-rose-300'
+            }`}>
               <Trash2 className="w-6 h-6" />
             </div>
             <div>
-              <h3 className="text-base font-bold text-white">Hapus / Void Tiket Pesanan?</h3>
-              <p className="text-xs text-neutral-400 mt-1">
-                Tiket <strong className="text-amber-400">{orderToVoid.orderNumber}</strong> akan dihapus permanen dari antrean dan database penjualan.
+              <h3 className={`text-base font-bold ${isDark ? 'text-white' : 'text-neutral-900'}`}>Hapus / Void Tiket Pesanan?</h3>
+              <p className={`text-xs mt-1 ${isDark ? 'text-neutral-400' : 'text-neutral-600'}`}>
+                Tiket <strong className={isDark ? 'text-amber-400' : 'text-amber-700'}>{orderToVoid.orderNumber}</strong> akan dihapus permanen dari antrean dan database penjualan.
               </p>
             </div>
             <div className="flex gap-2">
               <button
                 type="button"
                 onClick={() => setOrderToVoid(null)}
-                className="flex-1 py-2.5 bg-neutral-800 hover:bg-neutral-700 text-neutral-300 font-bold text-xs rounded-xl"
+                className={`flex-1 py-2.5 font-bold text-xs rounded-xl cursor-pointer ${
+                  isDark
+                    ? 'bg-neutral-800 hover:bg-neutral-700 text-neutral-300'
+                    : 'bg-neutral-200 hover:bg-neutral-300 text-neutral-800'
+                }`}
               >
                 Batal
               </button>

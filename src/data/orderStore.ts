@@ -1,4 +1,5 @@
 import { CartItem } from '../App';
+import { isQrisPayment } from './restoInfo';
 
 export type OrderStatus = 'menunggu' | 'dimasak' | 'siap' | 'lunas' | 'batal';
 
@@ -33,6 +34,8 @@ export interface StoreOrder {
   rating?: OrderRating;
   tableTransferHistory?: TableTransferRecord[];
   cancelReason?: string;
+  receiptEmailSent?: boolean;
+  receiptEmailSentAt?: string;
 }
 
 const STORAGE_KEY = 'legend_resto_pos_orders';
@@ -160,7 +163,7 @@ const INITIAL_SEED_ORDERS: StoreOrder[] = [
     time: '19:55 WIB',
     timestamp: Date.now() - 1000 * 60 * 5,
     paymentMethod: 'QRIS Online',
-    isPaid: true,
+    isPaid: false,
     status: 'menunggu',
     notes: 'Tolong antar bersamaan, minta piring & sendok ekstra untuk 2 orang',
   },
@@ -218,7 +221,7 @@ export const OrderStore = {
       id: order.id || `ord-${Date.now()}`,
       timestamp: order.timestamp || Date.now(),
       status: order.status || 'menunggu',
-      isPaid: order.isPaid ?? (order.paymentMethod?.toLowerCase().includes('qris') ? true : false),
+      isPaid: order.isPaid ?? false,
     };
 
     const updated = [newOrder, ...orders];
@@ -246,8 +249,22 @@ export const OrderStore = {
     return newOrder;
   },
 
-  updateStatus(id: string, status: OrderStatus) {
+  updateStatus(id: string, status: OrderStatus): { ok: boolean; reason?: string } {
     const orders = this.getOrders();
+    const target = orders.find((o) => o.id === id);
+    if (
+      target &&
+      isQrisPayment(target.paymentMethod) &&
+      !target.isPaid &&
+      status !== 'menunggu' &&
+      status !== 'batal'
+    ) {
+      return {
+        ok: false,
+        reason: 'Pesanan QRIS belum dikonfirmasi terbayar! Verifikasi pembayaran QRIS terlebih dahulu sebelum dimasak.',
+      };
+    }
+
     const updated = orders.map((o) => {
       if (o.id === id) {
         const isPaid = status === 'lunas' ? true : o.isPaid;
@@ -256,6 +273,7 @@ export const OrderStore = {
       return o;
     });
     this.saveOrders(updated);
+    return { ok: true };
   },
 
   transferTable(orderId: string, toTable: string): StoreOrder | null {
@@ -358,6 +376,32 @@ export const OrderStore = {
     const updated = orders.map((o) => {
       if (o.id === id) {
         return { ...o, isPaid: !o.isPaid };
+      }
+      return o;
+    });
+    this.saveOrders(updated);
+  },
+
+  setPaid(id: string, isPaid: boolean) {
+    const orders = this.getOrders();
+    const updated = orders.map((o) => {
+      if (o.id === id) {
+        return { ...o, isPaid };
+      }
+      return o;
+    });
+    this.saveOrders(updated);
+  },
+
+  markReceiptSent(id: string) {
+    const orders = this.getOrders();
+    const now = new Date();
+    const timeStr = `${String(now.getHours()).padStart(2, '0')}:${String(
+      now.getMinutes()
+    ).padStart(2, '0')} WIB`;
+    const updated = orders.map((o) => {
+      if (o.id === id) {
+        return { ...o, receiptEmailSent: true, receiptEmailSentAt: timeStr };
       }
       return o;
     });

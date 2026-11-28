@@ -32,11 +32,14 @@ import {
   Mail,
   Receipt,
   Printer,
-  UserCheck
+  UserCheck,
+  Download
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
+import { QRCodeSVG } from 'qrcode.react';
 
 import { LEGEND_MENU, CATEGORIES, MenuItem } from './data/legendMenu';
+import { RESTO_INFO, isQrisPayment } from './data/restoInfo';
 import { CameraQRScanner } from './components/CameraQRScanner';
 import { CashierPOS } from './components/CashierPOS';
 import { SuperAdminDashboard } from './components/SuperAdminDashboard';
@@ -46,6 +49,7 @@ import { CustomerProfileModal } from './components/CustomerProfileModal';
 import { CustomerReceiptModal } from './components/CustomerReceiptModal';
 import { OrderStore, StoreOrder } from './data/orderStore';
 import { useTheme } from './utils/theme';
+import { downloadStaticQrisPng } from './utils/qrisDownload';
 
 export interface CartItem {
   cartId: string;
@@ -187,11 +191,19 @@ export default function App() {
   // Modal to view / print digital e-receipt
   const [isCustomerReceiptModalOpen, setIsCustomerReceiptModalOpen] = useState(false);
   const [receiptToView, setReceiptToView] = useState<PlacedOrder | null>(null);
+  const [emailDeliveryStatus, setEmailDeliveryStatus] = useState<
+    'idle' | 'waiting_payment' | 'sending' | 'sent' | 'not_configured' | 'error'
+  >('idle');
+  const [emailDeliveryMessage, setEmailDeliveryMessage] = useState('');
 
   const [orderNotes, setOrderNotes] = useState('');
   const [paymentMethod, setPaymentMethod] = useState<'kasir' | 'qris'>('kasir');
   const [lastOrder, setLastOrder] = useState<PlacedOrder | null>(null);
   const [isSuccessModalOpen, setIsSuccessModalOpen] = useState(false);
+  const [qrisModalOrder, setQrisModalOrder] = useState<StoreOrder | PlacedOrder | null>(null);
+  const [isDownloadingQris, setIsDownloadingQris] = useState(false);
+  const successQrisSvgWrapperRef = useRef<HTMLDivElement | null>(null);
+  const modalQrisSvgWrapperRef = useRef<HTMLDivElement | null>(null);
 
   const [isScannerOpen, setIsScannerOpen] = useState(false);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
@@ -206,6 +218,15 @@ export default function App() {
     }
   });
 
+  // Synchronized Custom QRIS image uploaded by Super Admin
+  const [customQrisImage, setCustomQrisImage] = useState<string | null>(() => {
+    try {
+      return localStorage.getItem('legend_custom_qris_image');
+    } catch {
+      return null;
+    }
+  });
+
   useEffect(() => {
     const handleStorageChange = (e: StorageEvent) => {
       if (e.key === 'legend_sold_out_items') {
@@ -215,9 +236,20 @@ export default function App() {
           // ignore
         }
       }
+      if (e.key === 'legend_custom_qris_image') {
+        setCustomQrisImage(e.newValue || null);
+      }
+    };
+    const handleQrisUpdated = (e: Event) => {
+      const customEvt = e as CustomEvent<string | null>;
+      setCustomQrisImage(customEvt.detail ?? null);
     };
     window.addEventListener('storage', handleStorageChange);
-    return () => window.removeEventListener('storage', handleStorageChange);
+    window.addEventListener('legend_qris_image_updated', handleQrisUpdated);
+    return () => {
+      window.removeEventListener('storage', handleStorageChange);
+      window.removeEventListener('legend_qris_image_updated', handleQrisUpdated);
+    };
   }, []);
 
   const showToast = (msg: string) => {
@@ -225,6 +257,31 @@ export default function App() {
     setTimeout(() => {
       setToastMessage(null);
     }, 3500);
+  };
+
+  const handleDownloadStaticQris = async (
+    wrapperEl: HTMLDivElement | null,
+    orderMeta?: { total?: number; orderNumber?: string; tableNumber?: string } | null
+  ) => {
+    if (isDownloadingQris) return;
+    setIsDownloadingQris(true);
+    try {
+      const svgEl = wrapperEl?.querySelector('svg') as SVGSVGElement | null;
+      const ok = await downloadStaticQrisPng({
+        svgElement: svgEl,
+        customQrisImage,
+        totalAmount: orderMeta?.total,
+        orderNumber: orderMeta?.orderNumber,
+        tableNumber: orderMeta?.tableNumber,
+      });
+      if (ok) {
+        showToast('QRIS statis berhasil diunduh sebagai gambar PNG!');
+      } else {
+        showToast('Gagal mengunduh gambar QRIS. Silakan coba lagi.');
+      }
+    } finally {
+      setIsDownloadingQris(false);
+    }
   };
 
   const handleScanSuccess = (newTable: string) => {
@@ -258,7 +315,18 @@ export default function App() {
     }
 
     setIsCustomerProfileModalOpen(false);
-    showToast(`✅ Data pemesan ${savedName} & ${tableNumber} tercatat! Data otomatis terkunci saat memesan.`);
+    showToast(`Data pemesan ${savedName} & ${tableNumber} tercatat! Data otomatis terkunci saat memesan.`);
+  };
+
+  const handleChangeTableFromProfile = (newTable: string) => {
+    setTableNumber(newTable);
+    setIsTableLocked(true);
+    try {
+      sessionStorage.setItem('legend_scanned_table', newTable);
+    } catch {
+      // ignore
+    }
+    showToast(`Nomor meja berhasil dipindahkan ke ${newTable}.`);
   };
 
   // Helper to check if current URL is a dedicated Cashier / POS route
@@ -447,7 +515,7 @@ export default function App() {
     setTimeout(() => {
       setIsRatingModalOpen(false);
       setRatingSubmittedSuccess(false);
-      showToast('🌟 Terima kasih atas ulasan bintang Anda!');
+      showToast('Terima kasih atas ulasan bintang Anda!');
     }, 1500);
   };
 
@@ -591,7 +659,7 @@ export default function App() {
     // Verify customer identity and email for receipt
     if (!customerName.trim() || !customerEmail.trim()) {
       setIsCustomerProfileModalOpen(true);
-      showToast('⚠️ Mohon lengkapi nama pemesan dan email untuk struk pembayaran terlebih dahulu.');
+      showToast('Mohon lengkapi nama pemesan dan email untuk struk pembayaran terlebih dahulu.');
       return;
     }
 
@@ -613,7 +681,7 @@ export default function App() {
     };
 
     // Synchronize into centralized OrderStore for live Cashier POS & Kitchen Display
-    OrderStore.addOrder({
+    const createdStoreOrder = OrderStore.addOrder({
       orderNumber: orderData.orderNumber,
       tableNumber: orderData.tableNumber,
       customerName: orderData.customerName,
@@ -626,11 +694,22 @@ export default function App() {
     });
 
     setLastOrder(orderData);
-    setReceiptToView(orderData);
+    setReceiptToView(createdStoreOrder);
     setCart([]);
     setOrderNotes('');
     setIsCartOpen(false);
     setIsSuccessModalOpen(true);
+
+    // E-Receipt baru dikirim ke email pelanggan setelah kasir menyatakan pesanan terbayar/lunas
+    if (orderData.customerEmail) {
+      setEmailDeliveryStatus('waiting_payment');
+      setEmailDeliveryMessage(
+        `Struk resmi akan otomatis dikirim ke ${orderData.customerEmail} setelah pembayaran dinyatakan lunas oleh kasir.`
+      );
+    } else {
+      setEmailDeliveryStatus('idle');
+      setEmailDeliveryMessage('');
+    }
   };
 
   // Dedicated Cashier & Kitchen POS Routing
@@ -795,25 +874,27 @@ export default function App() {
           className={`mx-4 mt-3 p-3.5 rounded-2xl border flex items-start gap-3 shadow-inner transition-colors duration-200 ${
             isDark
               ? 'bg-gradient-to-br from-neutral-800 to-neutral-900 border-amber-500/30'
-              : 'bg-gradient-to-br from-amber-50 to-orange-50/60 border-amber-500/30 shadow-xs'
+              : 'bg-gradient-to-br from-amber-50 to-orange-50/70 border-amber-300 shadow-xs'
           }`}
         >
-          <div className="w-8 h-8 rounded-xl bg-amber-500/20 text-amber-500 flex items-center justify-center shrink-0 border border-amber-500/30">
+          <div className={`w-8 h-8 rounded-xl flex items-center justify-center shrink-0 border ${
+            isDark ? 'bg-amber-500/20 text-amber-500 border-amber-500/30' : 'bg-amber-100 text-amber-700 border-amber-300'
+          }`}>
             {isTableLocked ? (
-              <Lock className="w-4 h-4 text-amber-500" />
+              <Lock className={`w-4 h-4 ${isDark ? 'text-amber-500' : 'text-amber-700'}`} />
             ) : (
-              <Sparkles className="w-4 h-4 text-amber-500" />
+              <Sparkles className={`w-4 h-4 ${isDark ? 'text-amber-500' : 'text-amber-700'}`} />
             )}
           </div>
           <div className="text-xs leading-relaxed flex-1">
-            <p className="font-bold text-amber-500">
+            <p className={`font-bold ${isDark ? 'text-amber-500' : 'text-amber-800'}`}>
               {isTableLocked && customerName
                 ? `Selamat Datang, ${customerName}! (${tableNumber})`
                 : isTableLocked
                 ? `Pesanan Terverifikasi untuk ${tableNumber}`
                 : "Menu Resmi Legend Resto 'N Music Lounge"}
             </p>
-            <p className={`text-[11px] mt-0.5 ${isDark ? 'text-neutral-400' : 'text-neutral-600'}`}>
+            <p className={`text-[11px] mt-0.5 ${isDark ? 'text-neutral-400' : 'text-neutral-700'}`}>
               {isTableLocked && customerEmail
                 ? `Nomor meja & pemesan otomatis tercatat (terkunci). Struk digital dikirim ke: ${customerEmail}.`
                 : isTableLocked
@@ -825,9 +906,13 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => setIsScannerOpen(true)}
-                className="mt-2.5 inline-flex items-center gap-1.5 px-3 py-1.5 bg-amber-500/15 hover:bg-amber-500/25 text-amber-500 border border-amber-500/40 rounded-xl text-[11px] font-bold transition-all active:scale-95 cursor-pointer"
+                className={`mt-2.5 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-[11px] font-bold transition-all active:scale-95 cursor-pointer border ${
+                  isDark
+                    ? 'bg-amber-500/15 hover:bg-amber-500/25 text-amber-500 border-amber-500/40'
+                    : 'bg-amber-100 hover:bg-amber-200 text-amber-900 border-amber-300 shadow-2xs'
+                }`}
               >
-                <Camera className="w-3.5 h-3.5 text-amber-500" />
+                <Camera className={`w-3.5 h-3.5 ${isDark ? 'text-amber-500' : 'text-amber-700'}`} />
                 <span>Pindah Meja? Buka Kamera & Scan Meja Baru</span>
               </button>
             )}
@@ -849,15 +934,19 @@ export default function App() {
             >
               <div className={`flex items-center justify-between pb-2 border-b gap-2 ${isDark ? 'border-neutral-800' : 'border-neutral-200'}`}>
                 <div className="flex items-center gap-2 min-w-0">
-                  <span className="w-2.5 h-2.5 rounded-full bg-amber-400 animate-pulse shrink-0" />
-                  <span className="text-xs font-black text-amber-500 truncate">
+                  <span className="w-2.5 h-2.5 rounded-full bg-amber-500 animate-pulse shrink-0" />
+                  <span className={`text-xs font-black truncate ${isDark ? 'text-amber-500' : 'text-amber-700'}`}>
                     Pesanan {activeTableOrder.tableNumber}
                   </span>
-                  <span className="font-mono text-[10px] text-neutral-400 font-bold hidden xs:inline">
+                  <span className={`font-mono text-[10px] font-bold hidden xs:inline ${isDark ? 'text-neutral-400' : 'text-neutral-600'}`}>
                     {activeTableOrder.orderNumber}
                   </span>
                   {activeTableOrders.length > 1 && (
-                    <span className="px-1.5 py-0.2 bg-amber-500/20 text-amber-400 border border-amber-500/40 rounded text-[9px] font-bold">
+                    <span className={`px-1.5 py-0.2 rounded text-[9px] font-bold border ${
+                      isDark
+                        ? 'bg-amber-500/20 text-amber-400 border-amber-500/40'
+                        : 'bg-amber-100 text-amber-800 border-amber-300'
+                    }`}>
                       {activeTableOrders.length} Tiket Aktif
                     </span>
                   )}
@@ -868,10 +957,14 @@ export default function App() {
                   <button
                     type="button"
                     onClick={() => setIsSoundMuted(!isSoundMuted)}
-                    className={`p-1 rounded-lg border text-[10px] flex items-center transition-colors ${
+                    className={`p-1 rounded-lg border text-[10px] flex items-center transition-colors cursor-pointer ${
                       !isSoundMuted
-                        ? 'bg-amber-500/15 border-amber-500/40 text-amber-300'
-                        : 'bg-neutral-800 border-neutral-700 text-neutral-500'
+                        ? isDark
+                          ? 'bg-amber-500/15 border-amber-500/40 text-amber-300'
+                          : 'bg-amber-100 border-amber-300 text-amber-800'
+                        : isDark
+                        ? 'bg-neutral-800 border-neutral-700 text-neutral-500'
+                        : 'bg-neutral-100 border-neutral-300 text-neutral-500'
                     }`}
                     title={!isSoundMuted ? 'Notifikasi suara aktif' : 'Notifikasi suara dimatikan'}
                   >
@@ -882,17 +975,23 @@ export default function App() {
                   <button
                     type="button"
                     onClick={() => playCustomerReadyChime(activeTableOrder.tableNumber)}
-                    className="px-2 py-0.5 bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 text-[10px] font-bold rounded-lg border border-amber-500/30 flex items-center gap-1 active:scale-95 transition-all"
+                    className={`px-2 py-0.5 text-[10px] font-bold rounded-lg border flex items-center gap-1 active:scale-95 transition-all cursor-pointer ${
+                      isDark
+                        ? 'bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 border-amber-500/30'
+                        : 'bg-amber-100 hover:bg-amber-200 text-amber-800 border-amber-300'
+                    }`}
                     title="Uji coba bunyikan notifikasi suara bel 'Siap Diantar'"
                   >
-                    <Bell className="w-3 h-3 text-amber-400" />
+                    <Bell className={`w-3 h-3 ${isDark ? 'text-amber-400' : 'text-amber-700'}`} />
                     <span>Tes Bel</span>
                   </button>
 
                   <button
                     type="button"
                     onClick={() => setSelectedActiveOrderDetails(activeTableOrder)}
-                    className="text-[11px] font-bold text-amber-400 hover:text-amber-300 underline ml-1"
+                    className={`text-[11px] font-bold underline ml-1 cursor-pointer ${
+                      isDark ? 'text-amber-400 hover:text-amber-300' : 'text-amber-700 hover:text-amber-800'
+                    }`}
                   >
                     Menu ({activeTableOrder.items.length})
                   </button>
@@ -904,7 +1003,7 @@ export default function App() {
                 <div className={`p-1.5 rounded-xl flex items-center gap-1.5 overflow-x-auto no-scrollbar border ${
                   isDark ? 'bg-neutral-950/70 border-neutral-800' : 'bg-neutral-100 border-neutral-200'
                 }`}>
-                  <span className="text-[10px] font-bold text-neutral-400 shrink-0 px-1">
+                  <span className={`text-[10px] font-bold shrink-0 px-1 ${isDark ? 'text-neutral-400' : 'text-neutral-600'}`}>
                     Pilih Tiket:
                   </span>
                   {activeTableOrders.map((ord, idx) => (
@@ -917,7 +1016,7 @@ export default function App() {
                           ? 'bg-amber-500 text-neutral-950 border-amber-400 shadow-sm font-black'
                           : isDark
                           ? 'bg-neutral-800 text-neutral-400 border-neutral-700 hover:text-neutral-200'
-                          : 'bg-white text-neutral-600 border-neutral-300 hover:text-neutral-900 shadow-2xs'
+                          : 'bg-white text-neutral-700 border-neutral-300 hover:text-neutral-900 shadow-2xs'
                       }`}
                     >
                       {ord.orderNumber} ({ord.status === 'menunggu' ? 'Diterima' : ord.status === 'dimasak' ? 'Dimasak' : 'Siap Saji'})
@@ -931,7 +1030,11 @@ export default function App() {
                 <motion.div
                   initial={{ scale: 0.95, opacity: 0 }}
                   animate={{ scale: 1, opacity: 1 }}
-                  className="p-3 bg-gradient-to-r from-emerald-950/90 via-emerald-900/60 to-neutral-900 border-2 border-emerald-500/80 rounded-2xl flex items-center justify-between gap-2 shadow-lg shadow-emerald-500/20"
+                  className={`p-3 border-2 rounded-2xl flex items-center justify-between gap-2 shadow-lg ${
+                    isDark
+                      ? 'bg-gradient-to-r from-emerald-950/90 via-emerald-900/60 to-neutral-900 border-emerald-500/80 shadow-emerald-500/20'
+                      : 'bg-gradient-to-r from-emerald-50 via-emerald-100/80 to-white border-emerald-500 shadow-emerald-500/10'
+                  }`}
                 >
                   <div className="flex items-center gap-2.5 min-w-0">
                     <motion.div
@@ -942,10 +1045,10 @@ export default function App() {
                       <Bell className="w-4 h-4 fill-neutral-950 stroke-[2.5]" />
                     </motion.div>
                     <div className="min-w-0">
-                      <span className="text-xs font-black text-emerald-300 block truncate">
-                        🔔 Ting! Pesanan Siap Disajikan!
+                      <span className={`text-xs font-black block truncate ${isDark ? 'text-emerald-300' : 'text-emerald-900'}`}>
+                        Ting! Pesanan Siap Disajikan!
                       </span>
-                      <span className="text-[10px] text-emerald-200/90 block leading-tight">
+                      <span className={`text-[10px] block leading-tight ${isDark ? 'text-emerald-200/90' : 'text-emerald-700'}`}>
                         Pelayan sedang membawa nampan makanan ke meja Anda.
                       </span>
                     </div>
@@ -953,7 +1056,7 @@ export default function App() {
                   <button
                     type="button"
                     onClick={() => playCustomerReadyChime(activeTableOrder.tableNumber)}
-                    className="px-2.5 py-1.5 bg-emerald-500 hover:bg-emerald-400 text-neutral-950 rounded-xl text-[10px] font-black shrink-0 transition-colors shadow-md active:scale-95 flex items-center gap-1"
+                    className="px-2.5 py-1.5 bg-emerald-500 hover:bg-emerald-400 text-neutral-950 rounded-xl text-[10px] font-black shrink-0 transition-colors shadow-md active:scale-95 flex items-center gap-1 cursor-pointer"
                   >
                     <span>Bunyikan</span>
                     <Bell className="w-3 h-3 fill-neutral-950" />
@@ -966,40 +1069,104 @@ export default function App() {
                 <div className="grid grid-cols-3 gap-1.5 relative">
                   {/* Step 1 */}
                   <div
-                    className={`text-center space-y-1 p-2 rounded-xl transition-all ${
+                    className={`text-center space-y-1 p-2 rounded-xl transition-all border ${
                       activeTableOrder.status === 'menunggu'
-                        ? 'bg-amber-500/20 border border-amber-500/40 text-amber-300 ring-1 ring-amber-500/30'
-                        : 'bg-neutral-800/80 text-emerald-400'
+                        ? isDark
+                          ? 'bg-amber-500/20 border-amber-500/40 text-amber-300 ring-1 ring-amber-500/30'
+                          : 'bg-amber-50 border-amber-400 text-amber-900 ring-1 ring-amber-400/40'
+                        : isDark
+                        ? 'bg-neutral-800/80 border-neutral-700/60 text-emerald-400'
+                        : 'bg-emerald-50 border-emerald-300 text-emerald-800'
                     }`}
                   >
-                    <div className="w-6 h-6 mx-auto rounded-full bg-neutral-900 flex items-center justify-center text-xs font-bold font-mono">
+                    <div
+                      className={`w-6 h-6 mx-auto rounded-full flex items-center justify-center text-xs font-bold font-mono ${
+                        activeTableOrder.status !== 'menunggu'
+                          ? isDark
+                            ? 'bg-neutral-900 text-emerald-400'
+                            : 'bg-emerald-600 text-white'
+                          : isDark
+                          ? 'bg-neutral-900 text-amber-300'
+                          : 'bg-amber-500 text-neutral-950'
+                      }`}
+                    >
                       {activeTableOrder.status !== 'menunggu' ? '✓' : '1'}
                     </div>
                     <span className="text-[10px] font-bold block leading-tight">
-                      Diterima Kasir
+                      {activeTableOrder.status === 'menunggu' &&
+                      isQrisPayment(activeTableOrder.paymentMethod) &&
+                      !activeTableOrder.isPaid
+                        ? 'Menunggu QRIS'
+                        : 'Diterima Kasir'}
                     </span>
-                    <span className="text-[9px] text-neutral-400 block leading-tight">
-                      KOT dicetak
+                    <span
+                      className={`text-[9px] block leading-tight ${
+                        activeTableOrder.status !== 'menunggu'
+                          ? isDark
+                            ? 'text-neutral-400'
+                            : 'text-emerald-700'
+                          : isDark
+                          ? 'text-amber-200/80'
+                          : 'text-amber-700'
+                      }`}
+                    >
+                      {activeTableOrder.status === 'menunggu' &&
+                      isQrisPayment(activeTableOrder.paymentMethod) &&
+                      !activeTableOrder.isPaid
+                        ? 'Belum bayar'
+                        : 'KOT dicetak'}
                     </span>
                   </div>
 
                   {/* Step 2 */}
                   <div
-                    className={`text-center space-y-1 p-2 rounded-xl transition-all ${
+                    className={`text-center space-y-1 p-2 rounded-xl transition-all border ${
                       activeTableOrder.status === 'dimasak'
-                        ? 'bg-amber-500/20 border border-amber-500/50 text-amber-300 shadow-sm ring-1 ring-amber-500/30'
+                        ? isDark
+                          ? 'bg-amber-500/20 border-amber-500/50 text-amber-300 shadow-sm ring-1 ring-amber-500/30'
+                          : 'bg-amber-50 border-amber-400 text-amber-900 shadow-sm ring-1 ring-amber-400/40'
                         : activeTableOrder.status === 'siap'
-                        ? 'bg-neutral-800/80 text-emerald-400'
-                        : 'bg-neutral-900/60 text-neutral-500 border border-neutral-800'
+                        ? isDark
+                          ? 'bg-neutral-800/80 border-neutral-700/60 text-emerald-400'
+                          : 'bg-emerald-50 border-emerald-300 text-emerald-800'
+                        : isDark
+                        ? 'bg-neutral-900/60 text-neutral-500 border-neutral-800'
+                        : 'bg-neutral-100 text-neutral-600 border-neutral-200'
                     }`}
                   >
-                    <div className="w-6 h-6 mx-auto rounded-full bg-neutral-900 flex items-center justify-center text-xs font-bold font-mono">
+                    <div
+                      className={`w-6 h-6 mx-auto rounded-full flex items-center justify-center text-xs font-bold font-mono ${
+                        activeTableOrder.status === 'dimasak'
+                          ? isDark
+                            ? 'bg-neutral-900 text-amber-300'
+                            : 'bg-amber-500 text-neutral-950'
+                          : activeTableOrder.status === 'siap'
+                          ? isDark
+                            ? 'bg-neutral-900 text-emerald-400'
+                            : 'bg-emerald-600 text-white'
+                          : isDark
+                          ? 'bg-neutral-900 text-neutral-400'
+                          : 'bg-neutral-200 text-neutral-600'
+                      }`}
+                    >
                       {activeTableOrder.status === 'siap' ? '✓' : '2'}
                     </div>
                     <span className="text-[10px] font-bold block leading-tight">
                       Dimasak Koki
                     </span>
-                    <span className="text-[9px] text-neutral-400 block leading-tight">
+                    <span
+                      className={`text-[9px] block leading-tight ${
+                        activeTableOrder.status === 'dimasak'
+                          ? isDark
+                            ? 'text-amber-200/80'
+                            : 'text-amber-700'
+                          : activeTableOrder.status === 'siap'
+                          ? isDark
+                            ? 'text-neutral-400'
+                            : 'text-emerald-700'
+                          : 'text-neutral-500'
+                      }`}
+                    >
                       Di dapur
                     </span>
                   </div>
@@ -1008,41 +1175,108 @@ export default function App() {
                   <div
                     className={`text-center space-y-1 p-2 rounded-xl transition-all ${
                       activeTableOrder.status === 'siap'
-                        ? 'bg-emerald-500/25 border-2 border-emerald-500 text-emerald-300 shadow-md ring-2 ring-emerald-500/30 animate-pulse'
-                        : 'bg-neutral-900/60 text-neutral-500 border border-neutral-800'
+                        ? isDark
+                          ? 'bg-emerald-500/25 border-2 border-emerald-500 text-emerald-300 shadow-md ring-2 ring-emerald-500/30 animate-pulse'
+                          : 'bg-emerald-50 border-2 border-emerald-500 text-emerald-900 shadow-md ring-2 ring-emerald-500/25 animate-pulse'
+                        : isDark
+                        ? 'bg-neutral-900/60 text-neutral-500 border border-neutral-800'
+                        : 'bg-neutral-100 text-neutral-600 border border-neutral-200'
                     }`}
                   >
-                    <div className="w-6 h-6 mx-auto rounded-full bg-neutral-900 flex items-center justify-center text-xs font-bold font-mono">
-                      {activeTableOrder.status === 'siap' ? '🔔' : '3'}
+                    <div
+                      className={`w-6 h-6 mx-auto rounded-full flex items-center justify-center text-xs font-bold font-mono ${
+                        activeTableOrder.status === 'siap'
+                          ? isDark
+                            ? 'bg-neutral-900 text-emerald-300'
+                            : 'bg-emerald-600 text-white'
+                          : isDark
+                          ? 'bg-neutral-900 text-neutral-400'
+                          : 'bg-neutral-200 text-neutral-600'
+                      }`}
+                    >
+                      {activeTableOrder.status === 'siap' ? '✓' : '3'}
                     </div>
                     <span className="text-[10px] font-black block leading-tight">
                       Siap Diantar
                     </span>
-                    <span className="text-[9px] text-neutral-300 block leading-tight">
+                    <span
+                      className={`text-[9px] block leading-tight ${
+                        activeTableOrder.status === 'siap'
+                          ? isDark
+                            ? 'text-emerald-200'
+                            : 'text-emerald-700'
+                          : 'text-neutral-500'
+                      }`}
+                    >
                       Ke meja Anda
                     </span>
                   </div>
                 </div>
 
-                <div className="p-2.5 bg-neutral-950/70 rounded-xl border border-neutral-800 text-[11px] text-neutral-300 flex items-start gap-2">
-                  <UtensilsCrossed className="w-3.5 h-3.5 text-amber-400 shrink-0 mt-0.5" />
-                  <p className="leading-relaxed">
-                    {activeTableOrder.status === 'menunggu' &&
-                      'Kasir telah menerima pesanan dan mencetak lembar tiket KOT. Koki sedang menyiapkan bahan.'}
-                    {activeTableOrder.status === 'dimasak' &&
-                      'Koki sedang meracik pesanan Anda di dapur. Pelayan akan mengantar begitu matang.'}
-                    {activeTableOrder.status === 'siap' &&
-                      'Makanan telah selesai dimasak! Pelayan sedang membawa nampan hidangan menuju meja Anda.'}
-                  </p>
+                <div
+                  className={`p-2.5 rounded-xl border text-[11px] flex flex-col gap-2 ${
+                    activeTableOrder.status === 'menunggu' &&
+                    isQrisPayment(activeTableOrder.paymentMethod) &&
+                    !activeTableOrder.isPaid
+                      ? isDark
+                        ? 'bg-amber-500/15 border-amber-500/40 text-amber-100'
+                        : 'bg-amber-50 border-amber-300 text-amber-950'
+                      : isDark
+                      ? 'bg-neutral-950/70 border-neutral-800 text-neutral-300'
+                      : 'bg-neutral-50 border-neutral-200 text-neutral-700'
+                  }`}
+                >
+                  <div className="flex items-start gap-2">
+                    <UtensilsCrossed className={`w-3.5 h-3.5 shrink-0 mt-0.5 ${isDark ? 'text-amber-400' : 'text-amber-600'}`} />
+                    <p className="leading-relaxed">
+                      {activeTableOrder.status === 'menunggu' &&
+                        isQrisPayment(activeTableOrder.paymentMethod) &&
+                        !activeTableOrder.isPaid &&
+                        'Menunggu pembayaran QRIS & verifikasi kasir. Pesanan baru akan diproses dan dimasak setelah kasir mengonfirmasi pembayaran Anda.'}
+                      {activeTableOrder.status === 'menunggu' &&
+                        (!isQrisPayment(activeTableOrder.paymentMethod) || activeTableOrder.isPaid) &&
+                        'Kasir telah menerima pesanan dan mencetak lembar tiket KOT. Koki sedang menyiapkan bahan.'}
+                      {activeTableOrder.status === 'dimasak' &&
+                        'Koki sedang meracik pesanan Anda di dapur. Pelayan akan mengantar begitu matang.'}
+                      {activeTableOrder.status === 'siap' &&
+                        'Makanan telah selesai dimasak! Pelayan sedang membawa nampan hidangan menuju meja Anda.'}
+                    </p>
+                  </div>
+                  {activeTableOrder.status === 'menunggu' &&
+                    isQrisPayment(activeTableOrder.paymentMethod) &&
+                    !activeTableOrder.isPaid && (
+                      <button
+                        type="button"
+                        onClick={() => setQrisModalOrder(activeTableOrder)}
+                        className="w-full py-2 bg-amber-500 hover:bg-amber-400 text-neutral-950 font-bold text-[11px] rounded-lg transition-colors flex items-center justify-center gap-1.5 shadow-xs cursor-pointer"
+                      >
+                        <QrCode className="w-3.5 h-3.5" />
+                        <span>Lihat &amp; Unduh QRIS Statis Resto</span>
+                      </button>
+                    )}
                 </div>
 
                 {activeTableOrder.notes && (
-                  <div className="p-2.5 bg-amber-500/10 border border-amber-500/30 rounded-xl text-xs space-y-1">
-                    <div className="flex items-center gap-1.5 font-bold text-amber-300 text-[11px]">
-                      <MessageSquare className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+                  <div
+                    className={`p-2.5 rounded-xl border text-xs space-y-1 ${
+                      isDark
+                        ? 'bg-amber-500/10 border-amber-500/30'
+                        : 'bg-amber-50 border-amber-300'
+                    }`}
+                  >
+                    <div
+                      className={`flex items-center gap-1.5 font-bold text-[11px] ${
+                        isDark ? 'text-amber-300' : 'text-amber-800'
+                      }`}
+                    >
+                      <MessageSquare className={`w-3.5 h-3.5 shrink-0 ${isDark ? 'text-amber-400' : 'text-amber-700'}`} />
                       <span>Catatan / Request Khusus Seluruh Pesanan:</span>
                     </div>
-                    <p className="text-amber-100 italic pl-5 text-[11px] leading-relaxed">
+                    <p
+                      className={`italic pl-5 text-[11px] leading-relaxed ${
+                        isDark ? 'text-amber-100' : 'text-amber-950'
+                      }`}
+                    >
                       "{activeTableOrder.notes}"
                     </p>
                   </div>
@@ -1060,20 +1294,28 @@ export default function App() {
               initial={{ opacity: 0, y: -10 }}
               animate={{ opacity: 1, y: 0 }}
               exit={{ opacity: 0, y: -10 }}
-              className="mx-4 mt-3 bg-neutral-900 border border-amber-500/40 rounded-2xl p-3.5 shadow-md space-y-2 relative overflow-hidden"
+              className={`mx-4 mt-3 border rounded-2xl p-3.5 shadow-md space-y-2 relative overflow-hidden transition-colors ${
+                isDark
+                  ? 'bg-neutral-900 border-amber-500/40 text-neutral-100'
+                  : 'bg-white border-amber-400 text-neutral-900 shadow-neutral-200/80'
+              }`}
             >
               <div className="flex items-start justify-between gap-2">
                 <div className="flex items-center gap-2.5">
-                  <div className="w-8 h-8 rounded-xl bg-amber-500/20 text-amber-400 flex items-center justify-center shrink-0 border border-amber-500/40">
-                    <Star className="w-4 h-4 fill-amber-400 text-amber-400" />
+                  <div className={`w-8 h-8 rounded-xl flex items-center justify-center shrink-0 border ${
+                    isDark
+                      ? 'bg-amber-500/20 text-amber-400 border-amber-500/40'
+                      : 'bg-amber-100 text-amber-600 border-amber-300'
+                  }`}>
+                    <Star className="w-4 h-4 fill-amber-500 text-amber-500" />
                   </div>
                   <div>
-                    <span className="text-xs font-black text-amber-300 block">
+                    <span className={`text-xs font-black block ${isDark ? 'text-amber-300' : 'text-amber-800'}`}>
                       {finishedTableOrder.rating
                         ? `Ulasan Anda (${finishedTableOrder.tableNumber})`
                         : `Pesanan Selesai · ${finishedTableOrder.tableNumber}`}
                     </span>
-                    <span className="text-[10px] text-neutral-400 font-mono">
+                    <span className={`text-[10px] font-mono ${isDark ? 'text-neutral-400' : 'text-neutral-600'}`}>
                       {finishedTableOrder.orderNumber} · Lunas ({finishedTableOrder.paymentMethod})
                     </span>
                   </div>
@@ -1082,33 +1324,41 @@ export default function App() {
                 <button
                   type="button"
                   onClick={() => setIsRatingModalOpen(true)}
-                  className="px-2.5 py-1 bg-amber-500 hover:bg-amber-400 text-neutral-950 text-[11px] font-black rounded-xl transition-all shadow-xs shrink-0"
+                  className="px-2.5 py-1 bg-amber-500 hover:bg-amber-400 text-neutral-950 text-[11px] font-black rounded-xl transition-all shadow-xs shrink-0 cursor-pointer"
                 >
-                  {finishedTableOrder.rating ? 'Ubah Rating' : 'Beri Ulasan ⭐'}
+                  {finishedTableOrder.rating ? 'Ubah Rating' : 'Beri Ulasan'}
                 </button>
               </div>
 
               {finishedTableOrder.rating ? (
-                <div className="pt-1.5 border-t border-neutral-800 space-y-1">
+                <div className={`pt-1.5 border-t space-y-1 ${isDark ? 'border-neutral-800' : 'border-neutral-200'}`}>
                   <div className="flex items-center gap-1.5">
-                    <div className="flex items-center text-amber-400">
+                    <div className="flex items-center text-amber-500">
                       {[...Array(5)].map((_, i) => (
                         <Star
                           key={i}
                           className={`w-3.5 h-3.5 ${
                             i < finishedTableOrder.rating!.stars
-                              ? 'fill-amber-400 text-amber-400'
-                              : 'text-neutral-600'
+                              ? 'fill-amber-400 text-amber-500'
+                              : isDark
+                              ? 'text-neutral-600'
+                              : 'text-neutral-300'
                           }`}
                         />
                       ))}
                     </div>
-                    <span className="text-[11px] font-bold text-amber-300">
+                    <span className={`text-[11px] font-bold ${isDark ? 'text-amber-300' : 'text-amber-700'}`}>
                       {finishedTableOrder.rating.stars}.0 / 5.0
                     </span>
                   </div>
                   {finishedTableOrder.rating.feedback && (
-                    <p className="text-[11px] text-neutral-300 italic bg-neutral-950/70 p-2 rounded-xl border border-neutral-800/80">
+                    <p
+                      className={`text-[11px] italic p-2 rounded-xl border ${
+                        isDark
+                          ? 'text-neutral-300 bg-neutral-950/70 border-neutral-800/80'
+                          : 'text-neutral-700 bg-neutral-50 border-neutral-200'
+                      }`}
+                    >
                       "{finishedTableOrder.rating.feedback}"
                     </p>
                   )}
@@ -1117,7 +1367,11 @@ export default function App() {
                       {finishedTableOrder.rating.aspects.map((asp, i) => (
                         <span
                           key={i}
-                          className="px-2 py-0.5 rounded-md bg-amber-500/10 border border-amber-500/30 text-[9px] font-bold text-amber-300"
+                          className={`px-2 py-0.5 rounded-md border text-[9px] font-bold ${
+                            isDark
+                              ? 'bg-amber-500/10 border-amber-500/30 text-amber-300'
+                              : 'bg-amber-50 border-amber-300 text-amber-800'
+                          }`}
                         >
                           ✓ {asp}
                         </span>
@@ -1126,7 +1380,7 @@ export default function App() {
                   )}
                 </div>
               ) : (
-                <p className="text-[11px] text-neutral-400 pt-1 leading-relaxed">
+                <p className={`text-[11px] pt-1 leading-relaxed ${isDark ? 'text-neutral-400' : 'text-neutral-600'}`}>
                   Bagikan kepuasan kuliner & suasana musik Anda di Legend Lounge. Ulasan Anda membantu kami mengevaluasi layanan resto.
                 </p>
               )}
@@ -1730,12 +1984,16 @@ export default function App() {
                         isDark ? 'bg-neutral-800/60 border-amber-500/30' : 'bg-amber-50/80 border-amber-300'
                       }`}>
                         <div className="flex items-center justify-between">
-                          <span className="text-[11px] font-bold uppercase tracking-wider text-amber-500 flex items-center gap-1.5">
-                            <Lock className="w-3.5 h-3.5 text-amber-500" />
+                          <span className={`text-[11px] font-bold uppercase tracking-wider flex items-center gap-1.5 ${isDark ? 'text-amber-500' : 'text-amber-800'}`}>
+                            <Lock className={`w-3.5 h-3.5 ${isDark ? 'text-amber-500' : 'text-amber-700'}`} />
                             <span>Data Pemesan Terkunci</span>
                           </span>
-                          <span className="text-[10px] px-2 py-0.5 rounded-full font-bold bg-amber-500/20 text-amber-400 border border-amber-500/30 flex items-center gap-1">
-                            <CheckCircle2 className="w-3 h-3 text-emerald-400" />
+                          <span className={`text-[10px] px-2 py-0.5 rounded-full font-bold border flex items-center gap-1 ${
+                            isDark
+                              ? 'bg-amber-500/20 text-amber-400 border-amber-500/30'
+                              : 'bg-emerald-100 text-emerald-800 border-emerald-300'
+                          }`}>
+                            <CheckCircle2 className={`w-3 h-3 ${isDark ? 'text-emerald-400' : 'text-emerald-600'}`} />
                             <span>Otomatis Tercatat</span>
                           </span>
                         </div>
@@ -1775,7 +2033,11 @@ export default function App() {
                               <button
                                 type="button"
                                 onClick={() => setIsCustomerProfileModalOpen(true)}
-                                className="w-full px-3 py-2 rounded-xl border border-dashed border-amber-500/60 bg-amber-500/10 text-amber-400 font-bold text-xs hover:bg-amber-500/20 text-left cursor-pointer flex items-center justify-between"
+                                className={`w-full px-3 py-2 rounded-xl border border-dashed font-bold text-xs text-left cursor-pointer flex items-center justify-between ${
+                                  isDark
+                                    ? 'border-amber-500/60 bg-amber-500/10 text-amber-400 hover:bg-amber-500/20'
+                                    : 'border-amber-500 bg-amber-100/70 text-amber-800 hover:bg-amber-100'
+                                }`}
                               >
                                 <span>+ Lengkapi Nama</span>
                                 <ArrowRight className="w-3.5 h-3.5" />
@@ -1806,7 +2068,11 @@ export default function App() {
                             <button
                               type="button"
                               onClick={() => setIsCustomerProfileModalOpen(true)}
-                              className="w-full px-3 py-2 rounded-xl border border-dashed border-amber-500/60 bg-amber-500/10 text-amber-400 font-bold text-xs hover:bg-amber-500/20 text-left cursor-pointer flex items-center justify-between"
+                              className={`w-full px-3 py-2 rounded-xl border border-dashed font-bold text-xs text-left cursor-pointer flex items-center justify-between ${
+                                isDark
+                                  ? 'border-amber-500/60 bg-amber-500/10 text-amber-400 hover:bg-amber-500/20'
+                                  : 'border-amber-500 bg-amber-100/70 text-amber-800 hover:bg-amber-100'
+                              }`}
                             >
                               <span>+ Lengkapi Email Struk</span>
                               <ArrowRight className="w-3.5 h-3.5" />
@@ -1815,7 +2081,7 @@ export default function App() {
                         </div>
 
                         <p className={`text-[10px] leading-relaxed italic ${isDark ? 'text-neutral-400' : 'text-neutral-600'}`}>
-                          🔒 Nomor meja dan nama pemesan sudah otomatis tercatat dari scan QR dan tidak dapat diubah saat ingin memesan demi akurasi pengantaran pesanan.
+                          Nomor meja dan nama pemesan sudah otomatis tercatat dari scan QR dan tidak dapat diubah saat ingin memesan demi akurasi pengantaran pesanan.
                         </p>
                       </div>
 
@@ -1902,6 +2168,15 @@ export default function App() {
                             QRIS (Online)
                           </button>
                         </div>
+                        {paymentMethod === 'qris' && (
+                          <p className={`text-[10px] mt-1.5 leading-relaxed px-2.5 py-1.5 rounded-lg border ${
+                            isDark
+                              ? 'bg-amber-500/10 border-amber-500/30 text-amber-200'
+                              : 'bg-amber-50 border-amber-300 text-amber-900'
+                          }`}>
+                            Kode QRIS statis dapat langsung di-scan atau diunduh PNG setelah kirim pesanan. Pesanan mulai dimasak setelah kasir mengonfirmasi pembayaran QRIS.
+                          </p>
+                        )}
                       </div>
                     </div>
                   )}
@@ -1949,7 +2224,7 @@ export default function App() {
                 animate={{ opacity: 1, scale: 1, y: 0 }}
                 exit={{ opacity: 0, scale: 0.95, y: 15 }}
                 transition={{ type: 'spring', damping: 24, stiffness: 340 }}
-                className={`relative w-full max-w-sm rounded-3xl p-6 shadow-2xl text-center space-y-4 z-10 border transition-colors ${
+                className={`relative w-full max-w-sm max-h-[90vh] overflow-y-auto rounded-3xl p-6 shadow-2xl text-center space-y-4 z-10 border transition-colors ${
                   isDark ? 'bg-neutral-900 border-amber-500/40 text-neutral-100' : 'bg-white border-amber-500/50 text-neutral-900'
                 }`}
               >
@@ -1962,67 +2237,250 @@ export default function App() {
                   <CheckCircle2 className="w-8 h-8" />
                 </motion.div>
 
-                <div>
-                  <h3 className="text-base font-bold text-amber-500">
-                    Pesanan Berhasil Dikirim!
-                  </h3>
-                  <p className={`text-xs mt-0.5 ${isDark ? 'text-neutral-400' : 'text-neutral-600'}`}>
-                    Dapur Legend Resto sedang menyiapkan pesanan untuk{' '}
-                    <strong className={isDark ? 'text-neutral-200' : 'text-neutral-900'}>{lastOrder.tableNumber}</strong>.
-                  </p>
-                </div>
+                {(() => {
+                  const liveSuccessOrder = allOrders.find(
+                    (o) => o.orderNumber === lastOrder.orderNumber
+                  );
+                  const isSuccessQris = isQrisPayment(lastOrder.paymentMethod);
+                  const isSuccessPaid = liveSuccessOrder ? liveSuccessOrder.isPaid : false;
 
-                {/* Rincian Ringkas */}
-                <div
-                  className={`p-3.5 rounded-2xl text-left font-mono text-xs space-y-1.5 border transition-colors ${
-                    isDark ? 'bg-neutral-800/80 border-neutral-700/80' : 'bg-neutral-50 border-neutral-200'
-                  }`}
-                >
-                  <div className={`flex justify-between ${isDark ? 'text-neutral-400' : 'text-neutral-600'}`}>
-                    <span>No. Pesanan:</span>
-                    <span className="font-bold text-amber-500">{lastOrder.orderNumber}</span>
-                  </div>
-                  <div className={`flex justify-between ${isDark ? 'text-neutral-400' : 'text-neutral-600'}`}>
-                    <span>Pemesan:</span>
-                    <span className={isDark ? 'text-neutral-200' : 'text-neutral-900'}>{lastOrder.customerName}</span>
-                  </div>
-                  {lastOrder.customerEmail && (
-                    <div className={`flex justify-between items-center text-[11px] ${isDark ? 'text-neutral-400' : 'text-neutral-600'}`}>
-                      <span>Email Struk:</span>
-                      <span className="font-semibold text-amber-400 font-mono truncate max-w-[170px] flex items-center gap-1">
-                        <Mail className="w-3 h-3 text-amber-500 shrink-0" />
-                        <span className="truncate">{lastOrder.customerEmail}</span>
-                      </span>
-                    </div>
-                  )}
-                  <div className={`flex justify-between ${isDark ? 'text-neutral-400' : 'text-neutral-600'}`}>
-                    <span>Metode:</span>
-                    <span className={isDark ? 'text-neutral-200' : 'text-neutral-900'}>{lastOrder.paymentMethod}</span>
-                  </div>
-                  <div className={`border-t border-dashed pt-1.5 flex justify-between font-bold ${
-                    isDark ? 'border-neutral-600 text-neutral-100' : 'border-neutral-300 text-neutral-900'
-                  }`}>
-                    <span>Total:</span>
-                    <span className="tabular-nums font-mono text-amber-500">
-                      {formatRupiah(lastOrder.total)}
-                    </span>
-                  </div>
-                </div>
+                  return (
+                    <>
+                      <div>
+                        <h3 className="text-base font-bold text-amber-500">
+                          {isSuccessQris && !isSuccessPaid
+                            ? 'Pesanan Terkirim! Selesaikan QRIS'
+                            : 'Pesanan Berhasil Dikirim!'}
+                        </h3>
+                        <p className={`text-xs mt-0.5 ${isDark ? 'text-neutral-400' : 'text-neutral-600'}`}>
+                          {isSuccessQris && !isSuccessPaid ? (
+                            <>
+                              Pesanan <strong className={isDark ? 'text-neutral-200' : 'text-neutral-900'}>{lastOrder.tableNumber}</strong> akan langsung dimasak setelah pembayaran QRIS dikonfirmasi kasir.
+                            </>
+                          ) : (
+                            <>
+                              Dapur Legend Resto sedang menyiapkan pesanan untuk{' '}
+                              <strong className={isDark ? 'text-neutral-200' : 'text-neutral-900'}>{lastOrder.tableNumber}</strong>.
+                            </>
+                          )}
+                        </p>
+                      </div>
 
-                {/* E-Receipt Delivery Notice */}
-                {lastOrder.customerEmail && (
-                  <div className={`p-3 rounded-2xl border text-left text-xs space-y-1 ${
-                    isDark ? 'bg-emerald-950/40 border-emerald-500/40 text-emerald-200' : 'bg-emerald-50 border-emerald-300 text-emerald-900'
-                  }`}>
-                    <div className="flex items-center gap-1.5 font-bold text-emerald-400 text-[11px]">
-                      <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
-                      <span>Struk Pembayaran Digital Dikirimkan</span>
-                    </div>
-                    <p className="text-[10px] leading-relaxed">
-                      E-receipt rincian transaksi telah otomatis dikirimkan ke <strong>{lastOrder.customerEmail}</strong>.
-                    </p>
-                  </div>
-                )}
+                      {/* Rincian Ringkas */}
+                      <div
+                        className={`p-3.5 rounded-2xl text-left font-mono text-xs space-y-1.5 border transition-colors ${
+                          isDark ? 'bg-neutral-800/80 border-neutral-700/80' : 'bg-neutral-50 border-neutral-200'
+                        }`}
+                      >
+                        <div className={`flex justify-between ${isDark ? 'text-neutral-400' : 'text-neutral-600'}`}>
+                          <span>No. Pesanan:</span>
+                          <span className="font-bold text-amber-500">{lastOrder.orderNumber}</span>
+                        </div>
+                        <div className={`flex justify-between ${isDark ? 'text-neutral-400' : 'text-neutral-600'}`}>
+                          <span>Pemesan:</span>
+                          <span className={isDark ? 'text-neutral-200' : 'text-neutral-900'}>{lastOrder.customerName}</span>
+                        </div>
+                        {lastOrder.customerEmail && (
+                          <div className={`flex justify-between items-center text-[11px] ${isDark ? 'text-neutral-400' : 'text-neutral-600'}`}>
+                            <span>Email Struk:</span>
+                            <span className={`font-semibold font-mono truncate max-w-[170px] flex items-center gap-1 ${
+                              isDark ? 'text-amber-400' : 'text-amber-700'
+                            }`}>
+                              <Mail className="w-3 h-3 text-amber-500 shrink-0" />
+                              <span className="truncate">{lastOrder.customerEmail}</span>
+                            </span>
+                          </div>
+                        )}
+                        <div className={`flex justify-between ${isDark ? 'text-neutral-400' : 'text-neutral-600'}`}>
+                          <span>Metode:</span>
+                          <span className={isDark ? 'text-neutral-200' : 'text-neutral-900'}>{lastOrder.paymentMethod}</span>
+                        </div>
+                        <div className={`border-t border-dashed pt-1.5 flex justify-between font-bold ${
+                          isDark ? 'border-neutral-600 text-neutral-100' : 'border-neutral-300 text-neutral-900'
+                        }`}>
+                          <span>Total:</span>
+                          <span className="tabular-nums font-mono text-amber-500">
+                            {formatRupiah(lastOrder.total)}
+                          </span>
+                        </div>
+                      </div>
+
+                      {/* QRIS Statis Resto (QRIS Placeholder) jika metode bayar QRIS */}
+                      {isSuccessQris && (
+                        <div
+                          className={`p-3.5 rounded-2xl border space-y-2.5 text-center ${
+                            isDark
+                              ? 'bg-neutral-800/70 border-amber-500/40'
+                              : 'bg-amber-50/70 border-amber-300'
+                          }`}
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <span className={`text-[11px] font-bold flex items-center gap-1.5 ${
+                              isDark ? 'text-amber-300' : 'text-amber-900'
+                            }`}>
+                              <QrCode className={`w-4 h-4 ${isDark ? 'text-amber-400' : 'text-amber-700'}`} />
+                              <span>QRIS Statis Resto</span>
+                            </span>
+                            <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full border ${
+                              isSuccessPaid
+                                ? isDark
+                                  ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40'
+                                  : 'bg-emerald-100 text-emerald-800 border-emerald-300'
+                                : isDark
+                                ? 'bg-amber-500/15 text-amber-300 border-amber-500/30'
+                                : 'bg-amber-100 text-amber-900 border-amber-300'
+                            }`}>
+                              {isSuccessPaid ? 'Sudah Dibayar ✓' : 'Menunggu Bayar'}
+                            </span>
+                          </div>
+
+                          {/* White QRIS Standee Frame */}
+                          <div className="bg-white text-neutral-950 rounded-2xl p-3 border border-neutral-200 shadow-sm space-y-2 mx-auto">
+                            <div className="border-b border-neutral-200 pb-1.5">
+                              <div className="flex items-center justify-between text-[10px] font-black tracking-wider text-neutral-900">
+                                <span>QRIS</span>
+                                <span className="text-[9px] font-semibold text-neutral-500">Standar Nasional</span>
+                              </div>
+                              <p className="text-[11px] font-extrabold text-neutral-900 mt-0.5 uppercase">
+                                {RESTO_INFO.name}
+                              </p>
+                              <p className="text-[9px] text-neutral-500">
+                                Kota Tangerang · NMID: {RESTO_INFO.qrisNmid}
+                              </p>
+                            </div>
+
+                            <div className="flex justify-center py-1" ref={successQrisSvgWrapperRef}>
+                              {customQrisImage ? (
+                                <img
+                                  src={customQrisImage}
+                                  alt={`QRIS ${RESTO_INFO.name}`}
+                                  className="w-40 h-40 object-contain rounded-lg border border-neutral-200"
+                                />
+                              ) : (
+                                <div className="p-2 bg-white rounded-xl border-2 border-neutral-900 inline-flex items-center justify-center">
+                                  <QRCodeSVG
+                                    value={RESTO_INFO.staticQrisPayload}
+                                    size={144}
+                                    level="M"
+                                    includeMargin={false}
+                                    bgColor="#ffffff"
+                                    fgColor="#000000"
+                                  />
+                                </div>
+                              )}
+                            </div>
+
+                            <div className="pt-1 border-t border-dashed border-neutral-300 flex items-center justify-between text-[11px]">
+                              <span className="text-neutral-600 font-semibold">Nominal Bayar:</span>
+                              <strong className="font-mono font-black text-amber-700">
+                                {formatRupiah(lastOrder.total)}
+                              </strong>
+                            </div>
+                          </div>
+
+                          <button
+                            type="button"
+                            disabled={isDownloadingQris}
+                            onClick={() => handleDownloadStaticQris(successQrisSvgWrapperRef.current, lastOrder)}
+                            className="w-full py-2 px-3 bg-amber-500 hover:bg-amber-400 disabled:opacity-60 text-neutral-950 font-bold text-xs rounded-xl transition-all flex items-center justify-center gap-1.5 shadow-sm cursor-pointer"
+                          >
+                            <Download className="w-3.5 h-3.5" />
+                            <span>{isDownloadingQris ? 'Menyiapkan PNG...' : 'Unduh QRIS Statis (PNG)'}</span>
+                          </button>
+
+                          <p className={`text-[10px] leading-relaxed ${
+                            isDark ? 'text-neutral-400' : 'text-neutral-600'
+                          }`}>
+                            Pindai langsung atau unduh QRIS ke galeri HP untuk bayar lewat BCA mobile, GoPay, OVO, DANA, atau ShopeePay. Tunjukkan bukti transfer ke kasir agar pesanan segera dimasak.
+                          </p>
+                        </div>
+                      )}
+                    </>
+                  );
+                })()}
+
+                {/* E-Receipt Delivery Notice (hanya terkirim setelah kasir konfirmasi lunas) */}
+                {lastOrder.customerEmail &&
+                  (() => {
+                    const liveSuccessOrder = allOrders.find(
+                      (o) => o.orderNumber === lastOrder.orderNumber
+                    );
+                    const isPaidLive = liveSuccessOrder ? liveSuccessOrder.isPaid : false;
+                    const isReceiptSentLive = liveSuccessOrder
+                      ? Boolean(liveSuccessOrder.receiptEmailSent)
+                      : false;
+
+                    const effectiveStatus = isReceiptSentLive
+                      ? 'sent'
+                      : !isPaidLive
+                      ? 'waiting_payment'
+                      : emailDeliveryStatus === 'error' ||
+                        emailDeliveryStatus === 'not_configured'
+                      ? emailDeliveryStatus
+                      : 'paid_ready';
+
+                    return (
+                      <div
+                        className={`p-3 rounded-2xl border text-left text-xs space-y-1 ${
+                          effectiveStatus === 'error'
+                            ? isDark
+                              ? 'bg-rose-950/40 border-rose-500/40 text-rose-200'
+                              : 'bg-rose-50 border-rose-300 text-rose-900'
+                            : effectiveStatus === 'waiting_payment' ||
+                              effectiveStatus === 'not_configured'
+                            ? isDark
+                              ? 'bg-amber-950/30 border-amber-500/40 text-amber-200'
+                              : 'bg-amber-50 border-amber-300 text-amber-900'
+                            : isDark
+                            ? 'bg-emerald-950/40 border-emerald-500/40 text-emerald-200'
+                            : 'bg-emerald-50 border-emerald-300 text-emerald-900'
+                        }`}
+                      >
+                        <div className="flex items-center gap-1.5 font-bold text-[11px]">
+                          {effectiveStatus === 'waiting_payment' ? (
+                            <Clock className="w-3.5 h-3.5 shrink-0" />
+                          ) : (
+                            <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                          )}
+                          <span>
+                            {effectiveStatus === 'sent'
+                              ? 'Struk Pembayaran Digital Terkirim ✓'
+                              : effectiveStatus === 'paid_ready'
+                              ? 'Pembayaran Lunas — Struk Resmi Siap'
+                              : effectiveStatus === 'waiting_payment'
+                              ? 'Struk Email Menunggu Konfirmasi Bayar'
+                              : effectiveStatus === 'not_configured'
+                              ? 'Struk Digital Siap Disimpan / Dicetak'
+                              : 'Pengiriman Email Gagal (Silakan Coba Lagi)'}
+                          </span>
+                        </div>
+                        <p className="text-[10px] leading-relaxed">
+                          {effectiveStatus === 'sent' ? (
+                            <>
+                              Pembayaran telah dinyatakan lunas oleh kasir dan e-receipt resmi telah dikirim ke{' '}
+                              <strong>{lastOrder.customerEmail}</strong>. Cek Inbox atau folder Spam Anda.
+                            </>
+                          ) : effectiveStatus === 'paid_ready' ? (
+                            <>
+                              Pembayaran Anda telah dikonfirmasi lunas oleh kasir. Klik tombol E-Receipt di bawah untuk mencetak atau mengirim ke{' '}
+                              <strong>{lastOrder.customerEmail}</strong>.
+                            </>
+                          ) : effectiveStatus === 'waiting_payment' ? (
+                            <>
+                              Struk pembayaran resmi belum dikirim dan baru akan otomatis dikirim ke{' '}
+                              <strong>{lastOrder.customerEmail}</strong> setelah kasir menyatakan pesanan sudah terbayar.
+                            </>
+                          ) : effectiveStatus === 'not_configured' ? (
+                            <>
+                              Struk untuk <strong>{lastOrder.customerEmail}</strong> siap dicetak/disimpan. (Integrasi Google Apps Script belum dipasang di Super Admin).
+                            </>
+                          ) : (
+                            <>{emailDeliveryMessage}</>
+                          )}
+                        </p>
+                      </div>
+                    );
+                  })()}
 
                 {lastOrder.notes && (
                   <div className="p-2.5 bg-amber-500/10 border border-amber-500/30 rounded-xl text-left text-xs space-y-1">
@@ -2043,9 +2501,13 @@ export default function App() {
                       setReceiptToView(lastOrder);
                       setIsCustomerReceiptModalOpen(true);
                     }}
-                    className="w-full py-2.5 bg-neutral-800 hover:bg-neutral-700 text-amber-300 border border-amber-500/40 text-xs font-bold rounded-xl transition-all flex items-center justify-center gap-2 cursor-pointer shadow-sm active:scale-95"
+                    className={`w-full py-2.5 border text-xs font-bold rounded-xl transition-all flex items-center justify-center gap-2 cursor-pointer shadow-sm active:scale-95 ${
+                      isDark
+                        ? 'bg-neutral-800 hover:bg-neutral-700 text-amber-300 border-amber-500/40'
+                        : 'bg-amber-50 hover:bg-amber-100 text-amber-800 border-amber-400'
+                    }`}
                   >
-                    <Receipt className="w-4 h-4 text-amber-400" />
+                    <Receipt className={`w-4 h-4 ${isDark ? 'text-amber-400' : 'text-amber-700'}`} />
                     <span>Lihat & Cetak E-Receipt Struk</span>
                   </button>
 
@@ -2165,7 +2627,9 @@ export default function App() {
                       <span className="truncate">Pemesan: <strong className={isDark ? 'text-white' : 'text-neutral-900'}>{selectedActiveOrderDetails.customerName}</strong></span>
                     </div>
                     {selectedActiveOrderDetails.customerEmail && (
-                      <span className="text-[10px] text-amber-400 font-mono truncate max-w-[170px] flex items-center gap-1">
+                      <span className={`text-[10px] font-mono truncate max-w-[170px] flex items-center gap-1 ${
+                        isDark ? 'text-amber-400' : 'text-amber-700'
+                      }`}>
                         <Mail className="w-3 h-3 text-amber-500 shrink-0" />
                         {selectedActiveOrderDetails.customerEmail}
                       </span>
@@ -2177,27 +2641,168 @@ export default function App() {
                       isDark ? 'bg-neutral-950/80 border-neutral-800 text-neutral-400' : 'bg-neutral-50 border-neutral-200 text-neutral-600'
                     }`}
                   >
-                    💡 <strong>Tips Validasi:</strong> Koki menyiapkan pesanan menggunakan tiket KOT. Saat pelayan mengantar hidangan, nomor meja pada nampan akan dicocokkan dengan Meja Anda.
+                    <strong>Tips Validasi:</strong> Koki menyiapkan pesanan menggunakan tiket KOT. Saat pelayan mengantar hidangan, nomor meja pada nampan akan dicocokkan dengan Meja Anda.
                   </div>
                 </div>
 
-                <div className="flex gap-2">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setReceiptToView(selectedActiveOrderDetails);
-                      setIsCustomerReceiptModalOpen(true);
-                    }}
-                    className="flex-1 py-2 bg-neutral-800 hover:bg-neutral-700 text-amber-300 border border-amber-500/40 font-bold text-xs rounded-xl transition-all cursor-pointer flex items-center justify-center gap-1.5 active:scale-95 shadow-sm"
-                  >
-                    <Receipt className="w-3.5 h-3.5 text-amber-400" />
-                    <span>Lihat E-Receipt</span>
-                  </button>
+                <div className="space-y-2">
+                  {isQrisPayment(selectedActiveOrderDetails.paymentMethod) &&
+                    !selectedActiveOrderDetails.isPaid && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const ord = selectedActiveOrderDetails;
+                          setSelectedActiveOrderDetails(null);
+                          setQrisModalOrder(ord);
+                        }}
+                        className="w-full py-2.5 bg-amber-500 hover:bg-amber-400 text-neutral-950 font-bold text-xs rounded-xl transition-all cursor-pointer flex items-center justify-center gap-1.5 shadow-sm"
+                      >
+                        <QrCode className="w-4 h-4" />
+                        <span>Lihat &amp; Unduh QRIS Statis</span>
+                      </button>
+                    )}
 
+                  <div className="flex gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setReceiptToView(selectedActiveOrderDetails);
+                        setIsCustomerReceiptModalOpen(true);
+                      }}
+                      className={`flex-1 py-2 border font-bold text-xs rounded-xl transition-all cursor-pointer flex items-center justify-center gap-1.5 active:scale-95 shadow-sm ${
+                        isDark
+                          ? 'bg-neutral-800 hover:bg-neutral-700 text-amber-300 border-amber-500/40'
+                          : 'bg-amber-50 hover:bg-amber-100 text-amber-800 border-amber-400'
+                      }`}
+                    >
+                      <Receipt className={`w-3.5 h-3.5 ${isDark ? 'text-amber-400' : 'text-amber-700'}`} />
+                      <span>Lihat E-Receipt</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => setSelectedActiveOrderDetails(null)}
+                      className={`flex-1 py-2 font-bold text-xs rounded-xl transition-colors cursor-pointer ${
+                        isQrisPayment(selectedActiveOrderDetails.paymentMethod) &&
+                        !selectedActiveOrderDetails.isPaid
+                          ? isDark
+                            ? 'bg-neutral-800 hover:bg-neutral-700 text-neutral-300 border border-neutral-700'
+                            : 'bg-neutral-200 hover:bg-neutral-300 text-neutral-800'
+                          : 'bg-amber-500 hover:bg-amber-400 text-neutral-950'
+                      }`}
+                    >
+                      Tutup
+                    </button>
+                  </div>
+                </div>
+              </motion.div>
+            </div>
+          )}
+
+          {/* Dedicated Static QRIS Standee & Download Modal */}
+          {qrisModalOrder && (
+            <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
+              <motion.div
+                initial={{ opacity: 0 }}
+                animate={{ opacity: 1 }}
+                exit={{ opacity: 0 }}
+                onClick={() => setQrisModalOrder(null)}
+                className="fixed inset-0 bg-black/80 backdrop-blur-xs"
+              />
+              <motion.div
+                initial={{ opacity: 0, scale: 0.9, y: 15 }}
+                animate={{ opacity: 1, scale: 1, y: 0 }}
+                exit={{ opacity: 0, scale: 0.95 }}
+                transition={{ type: 'spring', damping: 25, stiffness: 350 }}
+                className={`relative w-full max-w-sm rounded-3xl p-5 shadow-2xl space-y-4 z-10 border transition-colors ${
+                  isDark ? 'bg-neutral-900 border-amber-500/50 text-neutral-100' : 'bg-white border-amber-500/50 text-neutral-900'
+                }`}
+              >
+                <div className={`flex items-center justify-between pb-2 border-b ${isDark ? 'border-neutral-800' : 'border-neutral-200'}`}>
+                  <div className="flex items-center gap-2">
+                    <QrCode className="w-4 h-4 text-amber-500" />
+                    <div>
+                      <h3 className="text-xs font-bold text-amber-500">
+                        QRIS Statis {RESTO_INFO.shortName}
+                      </h3>
+                      <p className={`text-[10px] font-mono ${isDark ? 'text-neutral-400' : 'text-neutral-500'}`}>
+                        {qrisModalOrder.orderNumber} · {qrisModalOrder.tableNumber}
+                      </p>
+                    </div>
+                  </div>
                   <button
                     type="button"
-                    onClick={() => setSelectedActiveOrderDetails(null)}
-                    className="flex-1 py-2 bg-amber-500 hover:bg-amber-400 text-neutral-950 font-bold text-xs rounded-xl transition-colors cursor-pointer"
+                    onClick={() => setQrisModalOrder(null)}
+                    className={`p-1 rounded-lg cursor-pointer ${isDark ? 'text-neutral-400 hover:text-neutral-200' : 'text-neutral-500 hover:text-neutral-900'}`}
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+
+                {/* White QRIS Standee Frame */}
+                <div className="bg-white text-neutral-950 rounded-2xl p-3.5 border border-neutral-200 shadow-sm space-y-2 text-center">
+                  <div className="border-b border-neutral-200 pb-1.5">
+                    <div className="flex items-center justify-between text-[10px] font-black tracking-wider text-neutral-900">
+                      <span>QRIS</span>
+                      <span className="text-[9px] font-semibold text-neutral-500">Standar Nasional</span>
+                    </div>
+                    <p className="text-[11px] font-extrabold text-neutral-900 mt-0.5 uppercase">
+                      {RESTO_INFO.name}
+                    </p>
+                    <p className="text-[9px] text-neutral-500">
+                      Kota Tangerang · NMID: {RESTO_INFO.qrisNmid}
+                    </p>
+                  </div>
+
+                  <div className="flex justify-center py-1" ref={modalQrisSvgWrapperRef}>
+                    {customQrisImage ? (
+                      <img
+                        src={customQrisImage}
+                        alt={`QRIS ${RESTO_INFO.name}`}
+                        className="w-44 h-44 object-contain rounded-lg border border-neutral-200"
+                      />
+                    ) : (
+                      <div className="p-2 bg-white rounded-xl border-2 border-neutral-900 inline-flex items-center justify-center">
+                        <QRCodeSVG
+                          value={RESTO_INFO.staticQrisPayload}
+                          size={160}
+                          level="M"
+                          includeMargin={false}
+                          bgColor="#ffffff"
+                          fgColor="#000000"
+                        />
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="pt-1.5 border-t border-dashed border-neutral-300 flex items-center justify-between text-xs">
+                    <span className="text-neutral-600 font-semibold">Nominal Bayar:</span>
+                    <strong className="font-mono font-black text-amber-700">
+                      {formatRupiah(qrisModalOrder.total)}
+                    </strong>
+                  </div>
+                </div>
+
+                <p className={`text-[11px] leading-relaxed text-center ${isDark ? 'text-neutral-400' : 'text-neutral-600'}`}>
+                  Simpan QRIS ini ke galeri HP Anda untuk scan dari aplikasi e-wallet/mobile banking, lalu tunjukkan bukti ke kasir agar pesanan segera dimasak.
+                </p>
+
+                <div className="space-y-2">
+                  <button
+                    type="button"
+                    disabled={isDownloadingQris}
+                    onClick={() => handleDownloadStaticQris(modalQrisSvgWrapperRef.current, qrisModalOrder)}
+                    className="w-full py-2.5 bg-amber-500 hover:bg-amber-400 disabled:opacity-60 text-neutral-950 font-bold text-xs rounded-xl transition-colors flex items-center justify-center gap-1.5 shadow-sm cursor-pointer"
+                  >
+                    <Download className="w-4 h-4" />
+                    <span>{isDownloadingQris ? 'Menyiapkan PNG...' : 'Unduh QRIS Statis (PNG)'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setQrisModalOrder(null)}
+                    className={`w-full py-2 text-xs font-semibold rounded-xl transition-colors cursor-pointer ${
+                      isDark ? 'bg-neutral-800 hover:bg-neutral-700 text-neutral-300' : 'bg-neutral-100 hover:bg-neutral-200 text-neutral-700'
+                    }`}
                   >
                     Tutup
                   </button>
@@ -2223,7 +2828,9 @@ export default function App() {
                 animate={{ opacity: 1, scale: 1, y: 0 }}
                 exit={{ opacity: 0, scale: 0.9, y: 20 }}
                 transition={{ type: 'spring', damping: 22, stiffness: 320 }}
-                className="relative w-full max-w-sm bg-neutral-900 border-2 border-emerald-500 rounded-3xl p-6 shadow-2xl space-y-4 z-10 text-center overflow-hidden"
+                className={`relative w-full max-w-sm border-2 border-emerald-500 rounded-3xl p-6 shadow-2xl space-y-4 z-10 text-center overflow-hidden ${
+                  isDark ? 'bg-neutral-900 text-neutral-100' : 'bg-white text-neutral-900'
+                }`}
               >
                 {/* Glow Backdrop */}
                 <div className="absolute -top-12 -right-12 w-32 h-32 bg-emerald-500/20 rounded-full blur-2xl pointer-events-none" />
@@ -2239,23 +2846,29 @@ export default function App() {
                 </motion.div>
 
                 <div>
-                  <span className="text-[10px] font-extrabold uppercase tracking-widest text-emerald-400 bg-emerald-500/10 border border-emerald-500/30 px-2.5 py-0.5 rounded-full">
+                  <span className={`text-[10px] font-extrabold uppercase tracking-widest border px-2.5 py-0.5 rounded-full ${
+                    isDark
+                      ? 'text-emerald-400 bg-emerald-500/10 border-emerald-500/30'
+                      : 'text-emerald-800 bg-emerald-100 border-emerald-300'
+                  }`}>
                     NOTIFIKASI SAJI RESTO
                   </span>
-                  <h3 className="text-lg font-black text-white mt-1.5 font-serif">
+                  <h3 className={`text-lg font-black mt-1.5 font-serif ${isDark ? 'text-white' : 'text-neutral-900'}`}>
                     Pesanan Anda Siap Disajikan!
                   </h3>
-                  <p className="text-xs text-neutral-300 mt-1">
-                    Hidangan untuk <strong className="text-amber-300 font-bold">{showReadyModal.tableNumber}</strong> ({showReadyModal.orderNumber}) telah selesai dimasak oleh Koki.
+                  <p className={`text-xs mt-1 ${isDark ? 'text-neutral-300' : 'text-neutral-600'}`}>
+                    Hidangan untuk <strong className={`font-bold ${isDark ? 'text-amber-300' : 'text-amber-700'}`}>{showReadyModal.tableNumber}</strong> ({showReadyModal.orderNumber}) telah selesai dimasak oleh Koki.
                   </p>
                 </div>
 
-                <div className="p-3 bg-neutral-950/70 border border-emerald-500/30 rounded-2xl text-left space-y-1.5 text-xs">
-                  <div className="flex items-center gap-2 text-emerald-300 font-bold">
-                    <UtensilsCrossed className="w-4 h-4 text-emerald-400 shrink-0" />
+                <div className={`p-3 border rounded-2xl text-left space-y-1.5 text-xs ${
+                  isDark ? 'bg-neutral-950/70 border-emerald-500/30' : 'bg-emerald-50 border-emerald-200'
+                }`}>
+                  <div className={`flex items-center gap-2 font-bold ${isDark ? 'text-emerald-300' : 'text-emerald-800'}`}>
+                    <UtensilsCrossed className={`w-4 h-4 shrink-0 ${isDark ? 'text-emerald-400' : 'text-emerald-600'}`} />
                     <span>Pelayan Sedang Mengantar Makanan</span>
                   </div>
-                  <p className="text-[11px] text-neutral-400 leading-relaxed">
+                  <p className={`text-[11px] leading-relaxed ${isDark ? 'text-neutral-400' : 'text-emerald-900/80'}`}>
                     Pelayan kami sedang membawa nampan berisi masakan menuju meja Anda. Cocokkan nomor meja pada kertas tiket nampan saat pesanan tiba.
                   </p>
                 </div>
@@ -2264,7 +2877,7 @@ export default function App() {
                   <button
                     type="button"
                     onClick={() => setShowReadyModal(null)}
-                    className="w-full py-2.5 bg-gradient-to-r from-emerald-500 to-emerald-400 hover:from-emerald-400 hover:to-emerald-300 text-neutral-950 font-black text-xs rounded-xl shadow-lg shadow-emerald-500/25 transition-all"
+                    className="w-full py-2.5 bg-gradient-to-r from-emerald-500 to-emerald-400 hover:from-emerald-400 hover:to-emerald-300 text-neutral-950 font-black text-xs rounded-xl shadow-lg shadow-emerald-500/25 transition-all cursor-pointer"
                   >
                     Siap Menyambut Pelayan!
                   </button>
@@ -2272,10 +2885,14 @@ export default function App() {
                   <button
                     type="button"
                     onClick={() => playCustomerReadyChime(showReadyModal.tableNumber)}
-                    className="w-full py-1.5 bg-neutral-800 hover:bg-neutral-700 text-emerald-300 text-[11px] font-bold rounded-xl border border-emerald-500/20 transition-colors flex items-center justify-center gap-1.5"
+                    className={`w-full py-1.5 text-[11px] font-bold rounded-xl border transition-colors flex items-center justify-center gap-1.5 cursor-pointer ${
+                      isDark
+                        ? 'bg-neutral-800 hover:bg-neutral-700 text-emerald-300 border-emerald-500/20'
+                        : 'bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border-emerald-300'
+                    }`}
                   >
                     <Volume2 className="w-3.5 h-3.5" />
-                    <span>Bunyikan Bel Lagi 🔔</span>
+                    <span>Bunyikan Bel Lagi</span>
                   </button>
                 </div>
               </motion.div>
@@ -2346,7 +2963,7 @@ export default function App() {
                   <form onSubmit={handleSubmitRating} className="space-y-4">
                     {/* 5-Star Interactive Rating */}
                     <div className="text-center space-y-1.5">
-                      <label className="text-xs font-bold text-neutral-200 block">
+                      <label className={`text-xs font-bold block ${isDark ? 'text-neutral-200' : 'text-neutral-800'}`}>
                         Bagaimana kepuasan Anda hari ini?
                       </label>
                       <div className="flex justify-center items-center gap-2 py-1">
@@ -2366,19 +2983,21 @@ export default function App() {
                                 className={`w-7 h-7 transition-colors ${
                                   isFilled
                                     ? 'fill-amber-400 text-amber-400 drop-shadow-[0_0_8px_rgba(251,191,36,0.5)]'
-                                    : 'text-neutral-600'
+                                    : isDark
+                                    ? 'text-neutral-600'
+                                    : 'text-neutral-300'
                                 }`}
                               />
                             </button>
                           );
                         })}
                       </div>
-                      <span className="text-[11px] font-bold text-amber-400 block font-mono">
-                        {ratingStars === 1 && '⭐ Sangat Kurang Puas'}
-                        {ratingStars === 2 && '⭐⭐ Kurang Puas'}
-                        {ratingStars === 3 && '⭐⭐⭐ Cukup Baik'}
-                        {ratingStars === 4 && '⭐⭐⭐⭐ Puas & Lezat'}
-                        {ratingStars === 5 && '⭐⭐⭐⭐⭐ Luar Biasa Memuaskan!'}
+                      <span className={`text-[11px] font-bold block font-mono ${isDark ? 'text-amber-400' : 'text-amber-700'}`}>
+                        {ratingStars === 1 && 'Sangat Kurang Puas'}
+                        {ratingStars === 2 && 'Kurang Puas'}
+                        {ratingStars === 3 && 'Cukup Baik'}
+                        {ratingStars === 4 && 'Puas & Lezat'}
+                        {ratingStars === 5 && 'Luar Biasa Memuaskan!'}
                       </span>
                     </div>
 
@@ -2466,22 +3085,64 @@ export default function App() {
           initialName={customerName}
           initialEmail={customerEmail}
           isDark={isDark}
+          availableTables={TABLES}
           onSave={handleSaveCustomerProfile}
+          onChangeTable={handleChangeTableFromProfile}
+          onScanNewTable={(draftName, draftEmail) => {
+            if (draftName) setCustomerName(draftName);
+            if (draftEmail) setCustomerEmail(draftEmail);
+            setIsCustomerProfileModalOpen(false);
+            setIsScannerOpen(true);
+          }}
           onClose={() => {
-            if (customerName.trim() && customerEmail.trim()) {
+            if (isProfileLocked && customerName.trim() && customerEmail.trim()) {
               setIsCustomerProfileModalOpen(false);
             }
           }}
         />
 
         {/* Customer Digital E-Receipt Modal */}
-        <CustomerReceiptModal
-          isOpen={isCustomerReceiptModalOpen}
-          order={receiptToView}
-          onClose={() => setIsCustomerReceiptModalOpen(false)}
-          isDark={isDark}
-          formatRupiah={formatRupiah}
-        />
+        {(() => {
+          const liveReceiptOrder = receiptToView
+            ? allOrders.find((o) => o.orderNumber === receiptToView.orderNumber) || receiptToView
+            : null;
+          const liveIsPaid =
+            liveReceiptOrder && 'isPaid' in liveReceiptOrder
+              ? Boolean(liveReceiptOrder.isPaid)
+              : false;
+          const liveReceiptSent =
+            liveReceiptOrder && 'receiptEmailSent' in liveReceiptOrder
+              ? Boolean(liveReceiptOrder.receiptEmailSent)
+              : false;
+
+          return (
+            <CustomerReceiptModal
+              isOpen={isCustomerReceiptModalOpen}
+              order={liveReceiptOrder}
+              onClose={() => setIsCustomerReceiptModalOpen(false)}
+              isDark={isDark}
+              formatRupiah={formatRupiah}
+              initialEmailStatus={
+                liveReceiptSent
+                  ? 'sent'
+                  : !liveIsPaid
+                  ? 'waiting_payment'
+                  : lastOrder && receiptToView && lastOrder.orderNumber === receiptToView.orderNumber
+                  ? emailDeliveryStatus
+                  : 'idle'
+              }
+              initialEmailMessage={
+                liveReceiptSent
+                  ? `Struk pembayaran lunas telah dikirim ke ${liveReceiptOrder?.customerEmail}`
+                  : !liveIsPaid
+                  ? 'Struk pembayaran resmi baru akan otomatis dikirim ke email Anda setelah kasir menyatakan pesanan terbayar/lunas.'
+                  : lastOrder && receiptToView && lastOrder.orderNumber === receiptToView.orderNumber
+                  ? emailDeliveryMessage
+                  : ''
+              }
+            />
+          );
+        })()}
 
 
         {/* Floating Toast Notification Animated */}
@@ -2492,9 +3153,13 @@ export default function App() {
               animate={{ opacity: 1, y: 0, x: '-50%' }}
               exit={{ opacity: 0, y: -20, x: '-50%' }}
               transition={{ type: 'spring', damping: 25, stiffness: 350 }}
-              className="fixed top-4 left-1/2 z-50 bg-neutral-900/95 border border-amber-500/50 text-neutral-100 text-xs font-bold px-4 py-2.5 rounded-2xl shadow-2xl flex items-center gap-2 backdrop-blur-md"
+              className={`fixed top-4 left-1/2 z-50 border text-xs font-bold px-4 py-2.5 rounded-2xl shadow-2xl flex items-center gap-2 backdrop-blur-md ${
+                isDark
+                  ? 'bg-neutral-900/95 border-amber-500/50 text-neutral-100'
+                  : 'bg-white/95 border-amber-400 text-neutral-900'
+              }`}
             >
-              <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+              <CheckCircle2 className={`w-4 h-4 shrink-0 ${isDark ? 'text-emerald-400' : 'text-emerald-600'}`} />
               <span>{toastMessage}</span>
             </motion.div>
           )}

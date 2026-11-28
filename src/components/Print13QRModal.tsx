@@ -134,8 +134,8 @@ export const Print13QRModal: React.FC<Print13QRModalProps> = ({
               >
                 <span>
                   {selectedTable === 'semua'
-                    ? '🖨️ CETAK 13 MEJA LANGSUNG (A4)'
-                    : `🖨️ CETAK ${selectedTable.toUpperCase()}`}
+                    ? 'CETAK 13 MEJA LANGSUNG (A4)'
+                    : `CETAK ${selectedTable.toUpperCase()}`}
                 </span>
               </button>
 

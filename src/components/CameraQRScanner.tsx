@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState, useCallback } from 'react';
 import { Camera, X, RefreshCw, AlertCircle, CheckCircle2, Upload, QrCode } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
 import jsQR from 'jsqr';
+import { useTheme } from '../utils/theme';
 
 interface CameraQRScannerProps {
   isOpen: boolean;
@@ -22,6 +23,7 @@ export const CameraQRScanner: React.FC<CameraQRScannerProps> = ({
   onScanSuccess,
   currentTable,
 }) => {
+  const { isDark } = useTheme();
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
@@ -226,18 +228,22 @@ export const CameraQRScanner: React.FC<CameraQRScannerProps> = ({
             animate={{ opacity: 1, scale: 1, y: 0 }}
             exit={{ opacity: 0, scale: 0.95, y: 10 }}
             transition={{ type: 'spring', damping: 25, stiffness: 350 }}
-            className="relative w-full max-w-sm bg-neutral-900 border border-amber-500/40 rounded-3xl overflow-hidden shadow-2xl z-10 flex flex-col my-auto"
+            className={`relative w-full max-w-sm border rounded-3xl overflow-hidden shadow-2xl z-10 flex flex-col my-auto ${
+              isDark ? 'bg-neutral-900 border-amber-500/40' : 'bg-white border-amber-400'
+            }`}
           >
             {/* Header */}
-            <div className="p-4 bg-neutral-950/80 border-b border-neutral-800 flex items-center justify-between">
+            <div className={`p-4 border-b flex items-center justify-between ${
+              isDark ? 'bg-neutral-950/80 border-neutral-800' : 'bg-neutral-50 border-neutral-200'
+            }`}>
               <div className="flex items-center gap-2">
-                <span className="p-1.5 rounded-lg bg-amber-500/20 text-amber-400">
+                <span className={`p-1.5 rounded-lg ${isDark ? 'bg-amber-500/20 text-amber-400' : 'bg-amber-100 text-amber-700'}`}>
                   <Camera className="w-4 h-4" />
                 </span>
                 <div>
-                  <h3 className="text-xs font-bold text-amber-300">Pindai Barcode / QR Meja Baru</h3>
-                  <p className="text-[10px] text-neutral-400">
-                    Posisi sekarang: <strong className="text-neutral-200">{currentTable}</strong>
+                  <h3 className={`text-xs font-bold ${isDark ? 'text-amber-300' : 'text-amber-800'}`}>Pindai Barcode / QR Meja Baru</h3>
+                  <p className={`text-[10px] ${isDark ? 'text-neutral-400' : 'text-neutral-600'}`}>
+                    Posisi sekarang: <strong className={isDark ? 'text-neutral-200' : 'text-neutral-900'}>{currentTable}</strong>
                   </p>
                 </div>
               </div>
@@ -246,7 +252,11 @@ export const CameraQRScanner: React.FC<CameraQRScannerProps> = ({
                   stopCamera();
                   onClose();
                 }}
-                className="p-1.5 text-neutral-400 hover:text-neutral-200 rounded-lg bg-neutral-800 hover:bg-neutral-700 transition-colors"
+                className={`p-1.5 rounded-lg transition-colors cursor-pointer ${
+                  isDark
+                    ? 'text-neutral-400 hover:text-neutral-200 bg-neutral-800 hover:bg-neutral-700'
+                    : 'text-neutral-500 hover:text-neutral-900 bg-neutral-200 hover:bg-neutral-300'
+                }`}
                 title="Tutup"
               >
                 <X className="w-4 h-4" />
@@ -323,10 +333,16 @@ export const CameraQRScanner: React.FC<CameraQRScannerProps> = ({
             </div>
 
             {/* Action Controls & Accessible Table Selector */}
-            <div className="p-4 bg-neutral-900 border-t border-neutral-800 space-y-3 max-h-56 overflow-y-auto">
+            <div className={`p-4 border-t space-y-3 max-h-56 overflow-y-auto ${
+              isDark ? 'bg-neutral-900 border-neutral-800' : 'bg-white border-neutral-200'
+            }`}>
               <div className="flex items-center gap-2">
-                <label className="flex-1 py-2 px-3 bg-neutral-800 hover:bg-neutral-700 text-neutral-300 text-xs font-semibold rounded-xl cursor-pointer text-center flex items-center justify-center gap-1.5 border border-neutral-700 transition-colors">
-                  <Upload className="w-3.5 h-3.5 text-amber-400" />
+                <label className={`flex-1 py-2 px-3 text-xs font-semibold rounded-xl cursor-pointer text-center flex items-center justify-center gap-1.5 border transition-colors ${
+                  isDark
+                    ? 'bg-neutral-800 hover:bg-neutral-700 text-neutral-300 border-neutral-700'
+                    : 'bg-neutral-100 hover:bg-neutral-200 text-neutral-800 border-neutral-300'
+                }`}>
+                  <Upload className={`w-3.5 h-3.5 ${isDark ? 'text-amber-400' : 'text-amber-600'}`} />
                   <span>Unggah Foto QR</span>
                   <input
                     type="file"
@@ -338,12 +354,12 @@ export const CameraQRScanner: React.FC<CameraQRScannerProps> = ({
               </div>
 
               {/* Direct Table Selector (Always available if camera denied or for testing) */}
-              <div className="pt-2 border-t border-neutral-800">
+              <div className={`pt-2 border-t ${isDark ? 'border-neutral-800' : 'border-neutral-200'}`}>
                 <div className="flex items-center justify-between mb-1.5">
-                  <span className="text-[10px] text-neutral-400 font-semibold">
+                  <span className={`text-[10px] font-semibold ${isDark ? 'text-neutral-400' : 'text-neutral-600'}`}>
                     Pilih Nomor Meja Baru Langsung:
                   </span>
-                  <span className="text-[9px] text-amber-400/80">Meja 01 - 13</span>
+                  <span className={`text-[9px] font-semibold ${isDark ? 'text-amber-400/80' : 'text-amber-700'}`}>Meja 01 - 13</span>
                 </div>
                 <div className="grid grid-cols-4 gap-1.5">
                   {ALL_TABLES.map((tbl) => {
@@ -356,10 +372,14 @@ export const CameraQRScanner: React.FC<CameraQRScannerProps> = ({
                           handleFoundCode(`https://legend-resto.app/?meja=${tbl.replace('Meja ', '')}`);
                         }}
                         disabled={isCurrent}
-                        className={`py-1.5 px-1 rounded-lg text-[10px] font-bold text-center border transition-all ${
+                        className={`py-1.5 px-1 rounded-lg text-[10px] font-bold text-center border transition-all cursor-pointer ${
                           isCurrent
-                            ? 'bg-neutral-800 text-neutral-500 border-neutral-800 opacity-50 cursor-not-allowed'
-                            : 'bg-neutral-800/90 text-neutral-200 border-neutral-700 hover:bg-amber-500 hover:text-neutral-950 hover:border-amber-400'
+                            ? isDark
+                              ? 'bg-neutral-800 text-neutral-500 border-neutral-800 opacity-50 cursor-not-allowed'
+                              : 'bg-neutral-100 text-neutral-400 border-neutral-200 opacity-60 cursor-not-allowed'
+                            : isDark
+                            ? 'bg-neutral-800/90 text-neutral-200 border-neutral-700 hover:bg-amber-500 hover:text-neutral-950 hover:border-amber-400'
+                            : 'bg-neutral-50 text-neutral-800 border-neutral-300 hover:bg-amber-500 hover:text-neutral-950 hover:border-amber-400'
                         }`}
                       >
                         {tbl}
