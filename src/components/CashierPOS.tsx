@@ -1232,11 +1232,11 @@ export const CashierPOS: React.FC<CashierPOSProps> = ({
                               )}
                             </div>
 
-                            {/* Badge Pembayaran */}
+                            {/* Badge Metode & Toggle */}
                             <button
                               type="button"
                               onClick={() => handleTogglePaid(ord.id)}
-                              className={`text-[10px] font-bold px-2 py-0.5 rounded-md border flex items-center gap-1 transition-all cursor-pointer ${
+                              className={`text-[10px] font-bold px-2 py-0.5 rounded-md border flex items-center gap-1 transition-all cursor-pointer shrink-0 ${
                                 ord.isPaid
                                   ? isDark
                                     ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-300'
@@ -1250,15 +1250,65 @@ export const CashierPOS: React.FC<CashierPOSProps> = ({
                               {ord.isPaid ? (
                                 <>
                                   <Check className="w-3 h-3" />
-                                  <span>{ord.paymentMethod} (Lunas)</span>
+                                  <span>{ord.paymentMethod}</span>
                                 </>
                               ) : (
                                 <>
                                   <Banknote className="w-3 h-3" />
-                                  <span>{ord.paymentMethod} (Belum Bayar)</span>
+                                  <span>{ord.paymentMethod}</span>
                                 </>
                               )}
                             </button>
+                          </div>
+
+                          {/* Elemen UI Status Pembayaran (Anti-proses sebelum QRIS lunas) */}
+                          <div
+                            className={`px-2.5 py-1.5 rounded-xl border flex items-center justify-between gap-2 text-[11px] ${
+                              isQrisOrder
+                                ? ord.isPaid
+                                  ? isDark
+                                    ? 'bg-emerald-500/10 border-emerald-500/35 text-emerald-300'
+                                    : 'bg-emerald-50 border-emerald-300 text-emerald-900'
+                                  : isDark
+                                  ? 'bg-rose-500/15 border-rose-500/40 text-rose-200'
+                                  : 'bg-rose-50 border-rose-300 text-rose-900'
+                                : ord.isPaid
+                                ? isDark
+                                  ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-300'
+                                  : 'bg-emerald-50 border-emerald-300 text-emerald-800'
+                                : isDark
+                                ? 'bg-amber-500/10 border-amber-500/30 text-amber-200'
+                                : 'bg-amber-50 border-amber-300 text-amber-900'
+                            }`}
+                          >
+                            <span className="font-semibold opacity-85 shrink-0">
+                              Status Pembayaran:
+                            </span>
+                            <span className="font-bold flex items-center gap-1 text-right">
+                              {isQrisOrder ? (
+                                ord.isPaid ? (
+                                  <>
+                                    <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                                    <span>QRIS Lunas (Dikonfirmasi Kasir)</span>
+                                  </>
+                                ) : (
+                                  <>
+                                    <Lock className="w-3.5 h-3.5 shrink-0" />
+                                    <span>Belum Lunas (Dapur Terkunci)</span>
+                                  </>
+                                )
+                              ) : ord.isPaid ? (
+                                <>
+                                  <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                                  <span>Lunas (Kasir)</span>
+                                </>
+                              ) : (
+                                <>
+                                  <Clock className="w-3.5 h-3.5 shrink-0" />
+                                  <span>Belum Bayar (Bayar di Kasir)</span>
+                                </>
+                              )}
+                            </span>
                           </div>
                         </div>
 
