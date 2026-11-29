@@ -33,7 +33,8 @@ import {
   Receipt,
   Printer,
   UserCheck,
-  Download
+  Download,
+  Phone
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { QRCodeSVG } from 'qrcode.react';
@@ -50,6 +51,7 @@ import { CustomerReceiptModal } from './components/CustomerReceiptModal';
 import { OrderStore, StoreOrder } from './data/orderStore';
 import { useTheme } from './utils/theme';
 import { downloadStaticQrisPng } from './utils/qrisDownload';
+import { formatWhatsappDisplay } from './utils/whatsappReceipt';
 
 export interface CartItem {
   cartId: string;
@@ -64,6 +66,7 @@ export interface PlacedOrder {
   tableNumber: string;
   customerName: string;
   customerEmail?: string;
+  customerWhatsapp?: string;
   items: CartItem[];
   total: number;
   time: string;
@@ -174,6 +177,13 @@ export default function App() {
   const [customerEmail, setCustomerEmail] = useState(() => {
     try {
       return sessionStorage.getItem('legend_customer_email') || '';
+    } catch {
+      return '';
+    }
+  });
+  const [customerWhatsapp, setCustomerWhatsapp] = useState(() => {
+    try {
+      return sessionStorage.getItem('legend_customer_whatsapp') || '';
     } catch {
       return '';
     }
@@ -294,20 +304,22 @@ export default function App() {
     }
     setIsScannerOpen(false);
 
-    // Prompt customer for Name and Email to receive payment receipt and lock them
+    // Prompt customer for Name, Email, and WhatsApp to receive payment receipt and lock them
     setIsCustomerProfileModalOpen(true);
-    showToast(`Scan ${newTable} berhasil! Silakan lengkapi nama & email untuk struk pembayaran.`);
+    showToast(`Scan ${newTable} berhasil! Silakan lengkapi nama, email & no. WA untuk struk pembayaran.`);
   };
 
-  const handleSaveCustomerProfile = (savedName: string, savedEmail: string) => {
+  const handleSaveCustomerProfile = (savedName: string, savedEmail: string, savedWhatsapp: string) => {
     setCustomerName(savedName);
     setCustomerEmail(savedEmail);
+    setCustomerWhatsapp(savedWhatsapp);
     setIsProfileLocked(true);
     setIsTableLocked(true);
 
     try {
       sessionStorage.setItem('legend_customer_name', savedName);
       sessionStorage.setItem('legend_customer_email', savedEmail);
+      sessionStorage.setItem('legend_customer_whatsapp', savedWhatsapp);
       sessionStorage.setItem('legend_profile_locked', 'true');
       sessionStorage.setItem('legend_scanned_table', tableNumber);
     } catch {
@@ -542,10 +554,11 @@ export default function App() {
             // ignore
           }
 
-          // If customer has not registered name & email in this session, open modal
+          // If customer has not registered name, email & whatsapp in this session, open modal
           const savedName = sessionStorage.getItem('legend_customer_name');
           const savedEmail = sessionStorage.getItem('legend_customer_email');
-          if (!savedName || !savedEmail) {
+          const savedWhatsapp = sessionStorage.getItem('legend_customer_whatsapp');
+          if (!savedName || !savedEmail || !savedWhatsapp) {
             setIsCustomerProfileModalOpen(true);
           }
           return;
@@ -656,10 +669,10 @@ export default function App() {
     e.preventDefault();
     if (cart.length === 0) return;
 
-    // Verify customer identity and email for receipt
-    if (!customerName.trim() || !customerEmail.trim()) {
+    // Verify customer identity, email, and WhatsApp for receipt
+    if (!customerName.trim() || !customerEmail.trim() || !customerWhatsapp.trim()) {
       setIsCustomerProfileModalOpen(true);
-      showToast('Mohon lengkapi nama pemesan dan email untuk struk pembayaran terlebih dahulu.');
+      showToast('Mohon lengkapi nama pemesan, email, dan nomor WhatsApp untuk struk pembayaran terlebih dahulu.');
       return;
     }
 
@@ -673,6 +686,7 @@ export default function App() {
       tableNumber,
       customerName: customerName.trim(),
       customerEmail: customerEmail.trim(),
+      customerWhatsapp: customerWhatsapp.trim(),
       items: [...cart],
       total: totalPrice,
       time: timeStr,
@@ -686,6 +700,7 @@ export default function App() {
       tableNumber: orderData.tableNumber,
       customerName: orderData.customerName,
       customerEmail: orderData.customerEmail,
+      customerWhatsapp: orderData.customerWhatsapp,
       items: orderData.items,
       total: orderData.total,
       time: orderData.time,
@@ -700,11 +715,11 @@ export default function App() {
     setIsCartOpen(false);
     setIsSuccessModalOpen(true);
 
-    // E-Receipt baru dikirim ke email pelanggan setelah kasir menyatakan pesanan terbayar/lunas
-    if (orderData.customerEmail) {
+    // E-Receipt & Struk WA baru dikirim setelah kasir menyatakan pesanan terbayar/lunas
+    if (orderData.customerEmail || orderData.customerWhatsapp) {
       setEmailDeliveryStatus('waiting_payment');
       setEmailDeliveryMessage(
-        `Struk resmi akan otomatis dikirim ke ${orderData.customerEmail} setelah pembayaran dinyatakan lunas oleh kasir.`
+        `Struk resmi akan otomatis dikirim ke Email & WhatsApp Anda setelah pembayaran dinyatakan lunas oleh kasir.`
       );
     } else {
       setEmailDeliveryStatus('idle');
@@ -896,7 +911,7 @@ export default function App() {
             </p>
             <p className={`text-[11px] mt-0.5 ${isDark ? 'text-neutral-400' : 'text-neutral-700'}`}>
               {isTableLocked && customerEmail
-                ? `Nomor meja & pemesan otomatis tercatat (terkunci). Struk digital dikirim ke: ${customerEmail}.`
+                ? `Nomor meja & pemesan otomatis tercatat (terkunci). Struk digital dikirim ke: ${customerEmail}${customerWhatsapp ? ` & WA ${formatWhatsappDisplay(customerWhatsapp)}` : ''}.`
                 : isTableLocked
                 ? `Nomor meja terkunci otomatis sesuai barcode QR di meja Anda. Silakan isi data pemesan untuk struk.`
                 : 'Pilihan protein olahan kambing, iga sapi slow-cooked, aneka nasi & mie wok-hei, snack, dan minuman segar.'}
@@ -969,21 +984,6 @@ export default function App() {
                     title={!isSoundMuted ? 'Notifikasi suara aktif' : 'Notifikasi suara dimatikan'}
                   >
                     {!isSoundMuted ? <Volume2 className="w-3.5 h-3.5" /> : <VolumeX className="w-3.5 h-3.5" />}
-                  </button>
-
-                  {/* Test Chime Button */}
-                  <button
-                    type="button"
-                    onClick={() => playCustomerReadyChime(activeTableOrder.tableNumber)}
-                    className={`px-2 py-0.5 text-[10px] font-bold rounded-lg border flex items-center gap-1 active:scale-95 transition-all cursor-pointer ${
-                      isDark
-                        ? 'bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 border-amber-500/30'
-                        : 'bg-amber-100 hover:bg-amber-200 text-amber-800 border-amber-300'
-                    }`}
-                    title="Uji coba bunyikan notifikasi suara bel 'Siap Diantar'"
-                  >
-                    <Bell className={`w-3 h-3 ${isDark ? 'text-amber-400' : 'text-amber-700'}`} />
-                    <span>Tes Bel</span>
                   </button>
 
                   <button
@@ -2046,38 +2046,73 @@ export default function App() {
                           </div>
                         </div>
 
-                        {/* Email Penerima Struk Digital */}
-                        <div>
-                          <label className={`block text-[11px] font-medium mb-1 ${isDark ? 'text-neutral-400' : 'text-neutral-600'}`}>
-                            Email Penerima Struk Digital
-                          </label>
-                          {customerEmail ? (
-                            <div
-                              title="Email struk terkunci"
-                              className={`px-3 py-2 rounded-xl border text-xs font-mono flex items-center justify-between select-none ${
-                                isDark ? 'bg-neutral-900 border-neutral-700 text-amber-300' : 'bg-white border-neutral-300 text-neutral-800'
-                              }`}
-                            >
-                              <div className="flex items-center gap-1.5 truncate">
-                                <Mail className="w-3.5 h-3.5 text-amber-500 shrink-0" />
-                                <span className="truncate">{customerEmail}</span>
+                        {/* Email & WhatsApp Penerima Struk Digital */}
+                        <div className="grid grid-cols-1 gap-2">
+                          <div>
+                            <label className={`block text-[11px] font-medium mb-1 ${isDark ? 'text-neutral-400' : 'text-neutral-600'}`}>
+                              Email Penerima Struk Digital
+                            </label>
+                            {customerEmail ? (
+                              <div
+                                title="Email struk terkunci"
+                                className={`px-3 py-2 rounded-xl border text-xs font-mono flex items-center justify-between select-none ${
+                                  isDark ? 'bg-neutral-900 border-neutral-700 text-amber-300' : 'bg-white border-neutral-300 text-neutral-800'
+                                }`}
+                              >
+                                <div className="flex items-center gap-1.5 truncate">
+                                  <Mail className="w-3.5 h-3.5 text-amber-500 shrink-0" />
+                                  <span className="truncate">{customerEmail}</span>
+                                </div>
+                                <Lock className="w-3.5 h-3.5 text-amber-500 shrink-0" />
                               </div>
-                              <Lock className="w-3.5 h-3.5 text-amber-500 shrink-0" />
-                            </div>
-                          ) : (
-                            <button
-                              type="button"
-                              onClick={() => setIsCustomerProfileModalOpen(true)}
-                              className={`w-full px-3 py-2 rounded-xl border border-dashed font-bold text-xs text-left cursor-pointer flex items-center justify-between ${
-                                isDark
-                                  ? 'border-amber-500/60 bg-amber-500/10 text-amber-400 hover:bg-amber-500/20'
-                                  : 'border-amber-500 bg-amber-100/70 text-amber-800 hover:bg-amber-100'
-                              }`}
-                            >
-                              <span>+ Lengkapi Email Struk</span>
-                              <ArrowRight className="w-3.5 h-3.5" />
-                            </button>
-                          )}
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() => setIsCustomerProfileModalOpen(true)}
+                                className={`w-full px-3 py-2 rounded-xl border border-dashed font-bold text-xs text-left cursor-pointer flex items-center justify-between ${
+                                  isDark
+                                    ? 'border-amber-500/60 bg-amber-500/10 text-amber-400 hover:bg-amber-500/20'
+                                    : 'border-amber-500 bg-amber-100/70 text-amber-800 hover:bg-amber-100'
+                                }`}
+                              >
+                                <span>+ Lengkapi Email Struk</span>
+                                <ArrowRight className="w-3.5 h-3.5" />
+                              </button>
+                            )}
+                          </div>
+
+                          <div>
+                            <label className={`block text-[11px] font-medium mb-1 ${isDark ? 'text-neutral-400' : 'text-neutral-600'}`}>
+                              Nomor WhatsApp Penerima Struk
+                            </label>
+                            {customerWhatsapp ? (
+                              <div
+                                title="Nomor WhatsApp struk terkunci"
+                                className={`px-3 py-2 rounded-xl border text-xs font-mono flex items-center justify-between select-none ${
+                                  isDark ? 'bg-neutral-900 border-neutral-700 text-emerald-300' : 'bg-white border-neutral-300 text-neutral-800'
+                                }`}
+                              >
+                                <div className="flex items-center gap-1.5 truncate">
+                                  <Phone className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
+                                  <span className="truncate">{formatWhatsappDisplay(customerWhatsapp)}</span>
+                                </div>
+                                <Lock className="w-3.5 h-3.5 text-amber-500 shrink-0" />
+                              </div>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() => setIsCustomerProfileModalOpen(true)}
+                                className={`w-full px-3 py-2 rounded-xl border border-dashed font-bold text-xs text-left cursor-pointer flex items-center justify-between ${
+                                  isDark
+                                    ? 'border-amber-500/60 bg-amber-500/10 text-amber-400 hover:bg-amber-500/20'
+                                    : 'border-amber-500 bg-amber-100/70 text-amber-800 hover:bg-amber-100'
+                                }`}
+                              >
+                                <span>+ Lengkapi Nomor WhatsApp</span>
+                                <ArrowRight className="w-3.5 h-3.5" />
+                              </button>
+                            )}
+                          </div>
                         </div>
 
                         <p className={`text-[10px] leading-relaxed italic ${isDark ? 'text-neutral-400' : 'text-neutral-600'}`}>
@@ -2291,6 +2326,17 @@ export default function App() {
                             </span>
                           </div>
                         )}
+                        {lastOrder.customerWhatsapp && (
+                          <div className={`flex justify-between items-center text-[11px] ${isDark ? 'text-neutral-400' : 'text-neutral-600'}`}>
+                            <span>WhatsApp:</span>
+                            <span className={`font-semibold font-mono truncate max-w-[170px] flex items-center gap-1 ${
+                              isDark ? 'text-emerald-400' : 'text-emerald-700'
+                            }`}>
+                              <Phone className="w-3 h-3 text-emerald-500 shrink-0" />
+                              <span className="truncate">{formatWhatsappDisplay(lastOrder.customerWhatsapp)}</span>
+                            </span>
+                          </div>
+                        )}
                         <div className={`flex justify-between ${isDark ? 'text-neutral-400' : 'text-neutral-600'}`}>
                           <span>Metode:</span>
                           <span className={isDark ? 'text-neutral-200' : 'text-neutral-900'}>{lastOrder.paymentMethod}</span>
@@ -2458,17 +2504,28 @@ export default function App() {
                           {effectiveStatus === 'sent' ? (
                             <>
                               Pembayaran telah dinyatakan lunas oleh kasir dan e-receipt resmi telah dikirim ke{' '}
-                              <strong>{lastOrder.customerEmail}</strong>. Cek Inbox atau folder Spam Anda.
+                              <strong>{lastOrder.customerEmail}</strong>
+                              {lastOrder.customerWhatsapp
+                                ? ` serta WhatsApp ${formatWhatsappDisplay(lastOrder.customerWhatsapp)}`
+                                : ''}
+                              .
                             </>
                           ) : effectiveStatus === 'paid_ready' ? (
                             <>
-                              Pembayaran Anda telah dikonfirmasi lunas oleh kasir. Klik tombol E-Receipt di bawah untuk mencetak atau mengirim ke{' '}
-                              <strong>{lastOrder.customerEmail}</strong>.
+                              Pembayaran Anda telah dikonfirmasi lunas oleh kasir. Struk resmi dikirim ke{' '}
+                              <strong>{lastOrder.customerEmail}</strong>
+                              {lastOrder.customerWhatsapp
+                                ? ` & WA ${formatWhatsappDisplay(lastOrder.customerWhatsapp)}`
+                                : ''}.
                             </>
                           ) : effectiveStatus === 'waiting_payment' ? (
                             <>
                               Struk pembayaran resmi belum dikirim dan baru akan otomatis dikirim ke{' '}
-                              <strong>{lastOrder.customerEmail}</strong> setelah kasir menyatakan pesanan sudah terbayar.
+                              <strong>{lastOrder.customerEmail}</strong>
+                              {lastOrder.customerWhatsapp
+                                ? ` & WA ${formatWhatsappDisplay(lastOrder.customerWhatsapp)}`
+                                : ''}{' '}
+                              setelah kasir menyatakan pesanan sudah terbayar.
                             </>
                           ) : effectiveStatus === 'not_configured' ? (
                             <>
@@ -2626,14 +2683,24 @@ export default function App() {
                       <UserCheck className="w-3.5 h-3.5 text-amber-500 shrink-0" />
                       <span className="truncate">Pemesan: <strong className={isDark ? 'text-white' : 'text-neutral-900'}>{selectedActiveOrderDetails.customerName}</strong></span>
                     </div>
-                    {selectedActiveOrderDetails.customerEmail && (
-                      <span className={`text-[10px] font-mono truncate max-w-[170px] flex items-center gap-1 ${
-                        isDark ? 'text-amber-400' : 'text-amber-700'
-                      }`}>
-                        <Mail className="w-3 h-3 text-amber-500 shrink-0" />
-                        {selectedActiveOrderDetails.customerEmail}
-                      </span>
-                    )}
+                    <div className="flex flex-wrap items-center gap-2">
+                      {selectedActiveOrderDetails.customerEmail && (
+                        <span className={`text-[10px] font-mono truncate max-w-[170px] flex items-center gap-1 ${
+                          isDark ? 'text-amber-400' : 'text-amber-700'
+                        }`}>
+                          <Mail className="w-3 h-3 text-amber-500 shrink-0" />
+                          {selectedActiveOrderDetails.customerEmail}
+                        </span>
+                      )}
+                      {selectedActiveOrderDetails.customerWhatsapp && (
+                        <span className={`text-[10px] font-mono truncate max-w-[160px] flex items-center gap-1 ${
+                          isDark ? 'text-emerald-400' : 'text-emerald-700'
+                        }`}>
+                          <Phone className="w-3 h-3 text-emerald-500 shrink-0" />
+                          {formatWhatsappDisplay(selectedActiveOrderDetails.customerWhatsapp)}
+                        </span>
+                      )}
+                    </div>
                   </div>
 
                   <div
@@ -3084,18 +3151,20 @@ export default function App() {
           tableNumber={tableNumber}
           initialName={customerName}
           initialEmail={customerEmail}
+          initialWhatsapp={customerWhatsapp}
           isDark={isDark}
           availableTables={TABLES}
           onSave={handleSaveCustomerProfile}
           onChangeTable={handleChangeTableFromProfile}
-          onScanNewTable={(draftName, draftEmail) => {
+          onScanNewTable={(draftName, draftEmail, draftWhatsapp) => {
             if (draftName) setCustomerName(draftName);
             if (draftEmail) setCustomerEmail(draftEmail);
+            if (draftWhatsapp) setCustomerWhatsapp(draftWhatsapp);
             setIsCustomerProfileModalOpen(false);
             setIsScannerOpen(true);
           }}
           onClose={() => {
-            if (isProfileLocked && customerName.trim() && customerEmail.trim()) {
+            if (isProfileLocked && customerName.trim() && customerEmail.trim() && customerWhatsapp.trim()) {
               setIsCustomerProfileModalOpen(false);
             }
           }}

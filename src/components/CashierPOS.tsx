@@ -18,9 +18,7 @@ import {
   VolumeX,
   CreditCard,
   Banknote,
-  Receipt,
   Users,
-  Grid,
   Star,
   MessageSquareQuote,
   Copy,
@@ -32,7 +30,8 @@ import {
   Sun,
   Moon,
   Mail,
-  Lock
+  Lock,
+  Phone
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { OrderStore, StoreOrder, OrderStatus } from '../data/orderStore';
@@ -40,6 +39,11 @@ import { useTheme } from '../utils/theme';
 import { printHtmlContent } from '../utils/printHelper';
 import { RESTO_INFO, isQrisPayment } from '../data/restoInfo';
 import { sendReceiptViaAppsScript } from '../utils/emailReceipt';
+import {
+  sendReceiptViaWhatsappCloud,
+  formatWhatsappDisplay,
+  buildWhatsappClickToChatUrl,
+} from '../utils/whatsappReceipt';
 
 interface CashierPOSProps {
   onBackToCustomer: () => void;
@@ -117,6 +121,7 @@ export const CashierPOS: React.FC<CashierPOSProps> = ({
   const [copiedLink, setCopiedLink] = useState(false);
   const [posToast, setPosToast] = useState<string | null>(null);
   const [sendingReceiptId, setSendingReceiptId] = useState<string | null>(null);
+  const [sendingWhatsappId, setSendingWhatsappId] = useState<string | null>(null);
   const posToastTimerRef = useRef<any>(null);
 
   const showPosToast = (msg: string) => {
@@ -348,14 +353,14 @@ export const CashierPOS: React.FC<CashierPOSProps> = ({
     order: StoreOrder,
     reasonPrefix?: string,
     forceResend = false
-  ) => {
+  ): Promise<string | null> => {
     if (!order.customerEmail) {
       if (reasonPrefix) showPosToast(reasonPrefix);
-      return;
+      return null;
     }
     if (order.receiptEmailSent && !forceResend) {
       if (reasonPrefix) showPosToast(reasonPrefix);
-      return;
+      return null;
     }
 
     setSendingReceiptId(order.id);
@@ -363,20 +368,85 @@ export const CashierPOS: React.FC<CashierPOSProps> = ({
       const res = await sendReceiptViaAppsScript(order);
       if (res.ok) {
         OrderStore.markReceiptSent(order.id);
-        showPosToast(
-          `${reasonPrefix ? `${reasonPrefix} ` : ''}E-Receipt otomatis terkirim ke ${order.customerEmail}.`
-        );
+        const msg = `E-Receipt terkirim ke ${order.customerEmail}`;
+        if (forceResend || !order.customerWhatsapp) {
+          showPosToast(`${reasonPrefix ? `${reasonPrefix} ` : ''}${msg}.`);
+        }
+        return msg;
       } else if (res.status === 'not_configured') {
-        showPosToast(
-          `${reasonPrefix ? `${reasonPrefix} ` : ''}E-Receipt belum terkirim (Apps Script belum diatur di Super Admin).`
-        );
+        const msg = 'Email Apps Script belum diatur di Super Admin';
+        if (forceResend || !order.customerWhatsapp) {
+          showPosToast(`${reasonPrefix ? `${reasonPrefix} ` : ''}${msg}.`);
+        }
+        return msg;
       } else {
-        showPosToast(
-          `${reasonPrefix ? `${reasonPrefix} ` : ''}Gagal kirim E-Receipt: ${res.message}`
-        );
+        const msg = `Email gagal: ${res.message}`;
+        if (forceResend || !order.customerWhatsapp) {
+          showPosToast(`${reasonPrefix ? `${reasonPrefix} ` : ''}${msg}`);
+        }
+        return msg;
       }
     } finally {
       setSendingReceiptId((curr) => (curr === order.id ? null : curr));
+    }
+  };
+
+  const triggerAutoReceiptWhatsapp = async (
+    order: StoreOrder,
+    reasonPrefix?: string,
+    forceResend = false
+  ): Promise<string | null> => {
+    if (!order.customerWhatsapp) {
+      return null;
+    }
+    if (order.receiptWhatsappSent && !forceResend) {
+      return null;
+    }
+
+    setSendingWhatsappId(order.id);
+    try {
+      const res = await sendReceiptViaWhatsappCloud(order);
+      if (res.ok) {
+        OrderStore.markWhatsappReceiptSent(order.id);
+        const msg = `Struk WA Cloud API terkirim ke ${formatWhatsappDisplay(order.customerWhatsapp)}`;
+        if (forceResend) {
+          showPosToast(`${reasonPrefix ? `${reasonPrefix} ` : ''}${msg}.`);
+        }
+        return msg;
+      } else if (res.status === 'not_configured') {
+        if (forceResend) {
+          const msg = 'Meta WA Cloud API belum diatur di Super Admin';
+          showPosToast(`${reasonPrefix ? `${reasonPrefix} ` : ''}${msg}.`);
+          return msg;
+        }
+        return null;
+      } else {
+        const msg = `WA Cloud API gagal: ${res.message}`;
+        if (forceResend) {
+          showPosToast(`${reasonPrefix ? `${reasonPrefix} ` : ''}${msg}`);
+        }
+        return msg;
+      }
+    } finally {
+      setSendingWhatsappId((curr) => (curr === order.id ? null : curr));
+    }
+  };
+
+  const triggerAllPaidReceipts = async (order: StoreOrder, reasonPrefix: string) => {
+    const [emailStatus, waStatus] = await Promise.all([
+      order.customerEmail && !order.receiptEmailSent
+        ? triggerAutoReceiptEmail(order, undefined, false)
+        : Promise.resolve(null),
+      order.customerWhatsapp && !order.receiptWhatsappSent
+        ? triggerAutoReceiptWhatsapp(order, undefined, false)
+        : Promise.resolve(null),
+    ]);
+
+    const parts = [emailStatus, waStatus].filter(Boolean);
+    if (parts.length > 0) {
+      showPosToast(`${reasonPrefix} ${parts.join(' · ')}.`);
+    } else {
+      showPosToast(reasonPrefix);
     }
   };
 
@@ -388,8 +458,8 @@ export const CashierPOS: React.FC<CashierPOSProps> = ({
       showPosToast(res.reason);
       return false;
     }
-    if (newStatus === 'lunas' && target && !target.receiptEmailSent) {
-      void triggerAutoReceiptEmail(
+    if (newStatus === 'lunas' && target) {
+      void triggerAllPaidReceipts(
         { ...target, isPaid: true, status: 'lunas' },
         `Pesanan ${target.orderNumber} LUNAS!`
       );
@@ -401,7 +471,7 @@ export const CashierPOS: React.FC<CashierPOSProps> = ({
     const target = orders.find((o) => o.id === id);
     OrderStore.setPaid(id, true);
     if (target) {
-      void triggerAutoReceiptEmail(
+      void triggerAllPaidReceipts(
         { ...target, isPaid: true },
         `Pembayaran QRIS ${orderNumber} dikonfirmasi LUNAS!`
       );
@@ -418,8 +488,8 @@ export const CashierPOS: React.FC<CashierPOSProps> = ({
     }
     const becomingPaid = target ? !target.isPaid : false;
     OrderStore.togglePaid(id);
-    if (target && becomingPaid && !target.receiptEmailSent) {
-      void triggerAutoReceiptEmail(
+    if (target && becomingPaid) {
+      void triggerAllPaidReceipts(
         { ...target, isPaid: true },
         `Pembayaran ${target.orderNumber} dikonfirmasi LUNAS!`
       );
@@ -479,6 +549,16 @@ export const CashierPOS: React.FC<CashierPOSProps> = ({
           <div style="display: flex; justify-content: space-between;">
             <span>E-Receipt:</span>
             <span>${order.customerEmail}</span>
+          </div>
+          `
+              : ''
+          }
+          ${
+            order.customerWhatsapp
+              ? `
+          <div style="display: flex; justify-content: space-between;">
+            <span>WhatsApp:</span>
+            <span>${formatWhatsappDisplay(order.customerWhatsapp)}</span>
           </div>
           `
               : ''
@@ -758,21 +838,6 @@ export const CashierPOS: React.FC<CashierPOSProps> = ({
               {soundEnabled ? <Volume2 className={`w-4 h-4 ${isDark ? 'text-amber-400' : 'text-amber-700'}`} /> : <VolumeX className="w-4 h-4" />}
               <span className="hidden lg:inline">{soundEnabled ? 'Bel ON' : 'Mute'}</span>
             </button>
-
-            {soundEnabled && (
-              <button
-                type="button"
-                onClick={() => playOrderChime()}
-                className={`px-2 py-1 text-[10px] font-bold border-l transition-colors cursor-pointer ${
-                  isDark
-                    ? 'text-neutral-400 hover:text-amber-300 border-neutral-700/80'
-                    : 'text-neutral-600 hover:text-amber-800 border-neutral-300'
-                }`}
-                title="Uji Bunyi Bel Dapur (Ding-Dong)"
-              >
-                Tes Bel
-              </button>
-            )}
           </div>
 
           {/* Theme Toggle Button for Cashier */}
@@ -996,9 +1061,8 @@ export const CashierPOS: React.FC<CashierPOSProps> = ({
                   className="absolute inset-0 bg-amber-500 rounded-xl shadow-md"
                 />
               )}
-              <span className="relative z-10 flex items-center gap-1.5">
-                <UtensilsCrossed className="w-3.5 h-3.5" />
-                <span>Antrean Pesanan Dapur ({orders.length})</span>
+              <span className="relative z-10">
+                Antrean Pesanan Dapur ({orders.length})
               </span>
             </button>
 
@@ -1019,9 +1083,8 @@ export const CashierPOS: React.FC<CashierPOSProps> = ({
                   className="absolute inset-0 bg-amber-500 rounded-xl shadow-md"
                 />
               )}
-              <span className="relative z-10 flex items-center gap-1.5">
-                <Grid className="w-3.5 h-3.5" />
-                <span>Denah 13 Meja</span>
+              <span className="relative z-10">
+                Denah 13 Meja
               </span>
             </button>
 
@@ -1042,9 +1105,8 @@ export const CashierPOS: React.FC<CashierPOSProps> = ({
                   className="absolute inset-0 bg-amber-500 rounded-xl shadow-md"
                 />
               )}
-              <span className="relative z-10 flex items-center gap-1.5">
-                <Receipt className="w-3.5 h-3.5" />
-                <span>Rekap Kasir</span>
+              <span className="relative z-10">
+                Rekap Kasir
               </span>
             </button>
           </div>
@@ -1201,6 +1263,63 @@ export const CashierPOS: React.FC<CashierPOSProps> = ({
                                         : 'bg-neutral-100 border-neutral-300 text-neutral-500'
                                     }`}>
                                       Struk menunggu bayar
+                                    </span>
+                                  )}
+                                </div>
+                              )}
+                              {ord.customerWhatsapp && (
+                                <div className="flex flex-wrap items-center gap-1.5 mt-0.5">
+                                  <span className={`text-[10px] font-mono flex items-center gap-1 truncate max-w-[165px] ${
+                                    isDark ? 'text-emerald-400' : 'text-emerald-700'
+                                  }`}>
+                                    <Phone className="w-3 h-3 text-emerald-500 shrink-0" />
+                                    <span className="truncate">{formatWhatsappDisplay(ord.customerWhatsapp)}</span>
+                                  </span>
+                                  {ord.receiptWhatsappSent ? (
+                                    <span className={`text-[9px] font-bold px-1.5 py-0.5 rounded border ${
+                                      isDark
+                                        ? 'bg-emerald-500/15 border-emerald-500/30 text-emerald-300'
+                                        : 'bg-emerald-50 border-emerald-300 text-emerald-800'
+                                    }`}>
+                                      Struk WA Terkirim ✓
+                                    </span>
+                                  ) : ord.isPaid ? (
+                                    <div className="flex items-center gap-1">
+                                      <button
+                                        type="button"
+                                        disabled={sendingWhatsappId === ord.id}
+                                        onClick={() => void triggerAutoReceiptWhatsapp(ord, undefined, true)}
+                                        className={`text-[9px] font-bold px-1.5 py-0.5 rounded border transition-colors cursor-pointer ${
+                                          isDark
+                                            ? 'bg-emerald-500/15 hover:bg-emerald-500/25 border-emerald-500/40 text-emerald-300'
+                                            : 'bg-emerald-50 hover:bg-emerald-100 border-emerald-300 text-emerald-800'
+                                        }`}
+                                      >
+                                        {sendingWhatsappId === ord.id ? 'Mengirim WA...' : 'Kirim Struk WA'}
+                                      </button>
+                                      {buildWhatsappClickToChatUrl(ord) && (
+                                        <a
+                                          href={buildWhatsappClickToChatUrl(ord) || '#'}
+                                          target="_blank"
+                                          rel="noopener noreferrer"
+                                          className={`text-[9px] font-semibold px-1.5 py-0.5 rounded border transition-colors ${
+                                            isDark
+                                              ? 'bg-neutral-800 hover:bg-neutral-700 border-neutral-700 text-neutral-300'
+                                              : 'bg-white hover:bg-neutral-100 border-neutral-300 text-neutral-700'
+                                          }`}
+                                          title="Buka chat WA manual ke pelanggan jika Cloud API belum diatur"
+                                        >
+                                          Buka WA
+                                        </a>
+                                      )}
+                                    </div>
+                                  ) : (
+                                    <span className={`text-[9px] font-semibold px-1.5 py-0.5 rounded border ${
+                                      isDark
+                                        ? 'bg-neutral-800 border-neutral-700 text-neutral-400'
+                                        : 'bg-neutral-100 border-neutral-300 text-neutral-500'
+                                    }`}>
+                                      WA menunggu bayar
                                     </span>
                                   )}
                                 </div>
@@ -2020,6 +2139,14 @@ export const CashierPOS: React.FC<CashierPOSProps> = ({
                     <div className="flex justify-between items-center text-[10px]">
                       <span>E-Receipt:</span>
                       <span className="truncate max-w-[170px] text-neutral-600 font-semibold">{selectedReceiptOrder.customerEmail}</span>
+                    </div>
+                  )}
+                  {selectedReceiptOrder.customerWhatsapp && (
+                    <div className="flex justify-between items-center text-[10px]">
+                      <span>WhatsApp:</span>
+                      <span className="truncate max-w-[170px] text-neutral-600 font-semibold">
+                        {formatWhatsappDisplay(selectedReceiptOrder.customerWhatsapp)}
+                      </span>
                     </div>
                   )}
                   <div className="flex justify-between">

@@ -23,6 +23,7 @@ export interface StoreOrder {
   tableNumber: string;
   customerName: string;
   customerEmail?: string;
+  customerWhatsapp?: string;
   items: CartItem[];
   total: number;
   time: string;
@@ -36,138 +37,12 @@ export interface StoreOrder {
   cancelReason?: string;
   receiptEmailSent?: boolean;
   receiptEmailSentAt?: string;
+  receiptWhatsappSent?: boolean;
+  receiptWhatsappSentAt?: string;
 }
 
 const STORAGE_KEY = 'legend_resto_pos_orders';
 const SYNC_CHANNEL_NAME = 'legend_resto_sync_channel';
-
-// Initial realistic seed orders for demo
-const INITIAL_SEED_ORDERS: StoreOrder[] = [
-  {
-    id: 'ord-100',
-    orderNumber: '#LEGEND-100',
-    tableNumber: 'Meja 01',
-    customerName: 'Keluarga Pak Hendra',
-    items: [
-      {
-        cartId: 'item-0',
-        menu: {
-          id: 'is-1',
-          name: 'Iga Sapi Bakar Karamel Madu',
-          description: 'Iga sapi empuk dibakar dengan saus madu gurih khas chef.',
-          price: 55000,
-          category: 'main_course',
-          isPopular: true,
-        },
-        quantity: 2,
-      },
-    ],
-    total: 110000,
-    time: '18:30 WIB',
-    timestamp: Date.now() - 1000 * 60 * 60,
-    paymentMethod: 'QRIS Online',
-    isPaid: true,
-    status: 'lunas',
-    rating: {
-      stars: 5,
-      feedback: 'Iga bakarnya sangat empuk dan bumbu madunya meresap sampai ke tulang! Suasana musik lounge santai.',
-      aspects: ['Rasa Makanan Lezat', 'Pelayanan Ramah', 'Suasana & Musik Cozy'],
-      createdAt: Date.now() - 1000 * 60 * 45,
-    },
-  },
-  {
-    id: 'ord-101',
-    orderNumber: '#LEGEND-101',
-    tableNumber: 'Meja 03',
-    customerName: 'Bima & Rekan',
-    items: [
-      {
-        cartId: 'item-1',
-        menu: {
-          id: 'sk-1',
-          name: 'Sate Kambing Legend (10 Tusuk)',
-          description: 'Daging kambing muda empuk dipadu bumbu kecap pedas gurih.',
-          price: 45000,
-          category: 'main_course',
-          isPopular: true,
-        },
-        quantity: 2,
-        notes: 'Banyakin kecap dan irisan rawit',
-      },
-      {
-        cartId: 'item-2',
-        menu: {
-          id: 'bev-1',
-          name: 'Legend Lychee Tea Lounge',
-          description: 'Es teh premium dengan buah leci segar dan sirup leci asli.',
-          price: 22000,
-          category: 'beverages',
-          isPopular: true,
-        },
-        quantity: 2,
-      },
-    ],
-    total: 134000,
-    time: '19:42 WIB',
-    timestamp: Date.now() - 1000 * 60 * 18,
-    paymentMethod: 'Bayar di Kasir',
-    isPaid: false,
-    status: 'dimasak',
-    notes: 'Minuman disajikan bersamaan dengan makanan, minta sambal kecap terpisah',
-  },
-  {
-    id: 'ord-102',
-    orderNumber: '#LEGEND-102',
-    tableNumber: 'Meja 07',
-    customerName: 'Siti Rahma',
-    items: [
-      {
-        cartId: 'item-3',
-        menu: {
-          id: 'tc-1',
-          name: 'Nasi Goreng Legend Special',
-          description: 'Nasi goreng racikan khas lounge dengan suwiran ayam, telur, dan kerupuk.',
-          price: 28000,
-          category: 'classic',
-          isPopular: true,
-          options: ['Pedas Sedang', 'Pedas Gila', 'Tidak Pedas'],
-        },
-        quantity: 1,
-        selectedOption: 'Pedas Sedang',
-      },
-      {
-        cartId: 'item-4',
-        menu: {
-          id: 'sn-1',
-          name: 'Platter Snack Legend',
-          description: 'Kombinasi kentang goreng renyah, sosis bakar, dan chicken nugget.',
-          price: 32000,
-          category: 'snack',
-          isPopular: true,
-        },
-        quantity: 1,
-      },
-      {
-        cartId: 'item-5',
-        menu: {
-          id: 'bev-4',
-          name: 'Es Lemon Tea Segar',
-          description: 'Kesegaran perasan lemon asli berpadu seduhan daun teh pilihan.',
-          price: 15000,
-          category: 'beverages',
-        },
-        quantity: 1,
-      },
-    ],
-    total: 75000,
-    time: '19:55 WIB',
-    timestamp: Date.now() - 1000 * 60 * 5,
-    paymentMethod: 'QRIS Online',
-    isPaid: false,
-    status: 'menunggu',
-    notes: 'Tolong antar bersamaan, minta piring & sendok ekstra untuk 2 orang',
-  },
-];
 
 // Helper to get channel if supported
 function getBroadcastChannel(): BroadcastChannel | null {
@@ -183,17 +58,17 @@ function getBroadcastChannel(): BroadcastChannel | null {
 
 export const OrderStore = {
   getOrders(): StoreOrder[] {
-    if (typeof window === 'undefined') return INITIAL_SEED_ORDERS;
+    if (typeof window === 'undefined') return [];
     try {
       const data = localStorage.getItem(STORAGE_KEY);
       if (!data) {
-        localStorage.setItem(STORAGE_KEY, JSON.stringify(INITIAL_SEED_ORDERS));
-        return INITIAL_SEED_ORDERS;
+        return [];
       }
-      return JSON.parse(data);
+      const parsed = JSON.parse(data);
+      return Array.isArray(parsed) ? parsed : [];
     } catch (e) {
       console.warn('Failed to load orders from localStorage:', e);
-      return INITIAL_SEED_ORDERS;
+      return [];
     }
   },
 
@@ -408,6 +283,21 @@ export const OrderStore = {
     this.saveOrders(updated);
   },
 
+  markWhatsappReceiptSent(id: string) {
+    const orders = this.getOrders();
+    const now = new Date();
+    const timeStr = `${String(now.getHours()).padStart(2, '0')}:${String(
+      now.getMinutes()
+    ).padStart(2, '0')} WIB`;
+    const updated = orders.map((o) => {
+      if (o.id === id) {
+        return { ...o, receiptWhatsappSent: true, receiptWhatsappSentAt: timeStr };
+      }
+      return o;
+    });
+    this.saveOrders(updated);
+  },
+
   deleteOrder(id: string) {
     const orders = this.getOrders();
     const updated = orders.filter((o) => o.id !== id);
@@ -427,10 +317,6 @@ export const OrderStore = {
 
   clearAllOrders() {
     this.saveOrders([]);
-  },
-
-  resetDemoOrders() {
-    this.saveOrders(INITIAL_SEED_ORDERS);
   },
 
   // Listen to cross-window sync

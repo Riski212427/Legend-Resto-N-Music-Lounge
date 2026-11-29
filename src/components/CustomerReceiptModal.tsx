@@ -9,13 +9,15 @@ import {
   Check,
   Loader2,
   AlertCircle,
-  Lock
+  Lock,
+  Phone
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { PlacedOrder } from '../App';
 import { OrderStore, StoreOrder } from '../data/orderStore';
 import { printHtmlContent } from '../utils/printHelper';
 import { sendReceiptViaAppsScript } from '../utils/emailReceipt';
+import { formatWhatsappDisplay } from '../utils/whatsappReceipt';
 import { RESTO_INFO } from '../data/restoInfo';
 
 interface CustomerReceiptModalProps {
@@ -79,6 +81,8 @@ export const CustomerReceiptModal: React.FC<CustomerReceiptModalProps> = ({
   const isOrderPaid = 'isPaid' in order ? Boolean(order.isPaid) : false;
   const isReceiptAlreadySent =
     'receiptEmailSent' in order ? Boolean(order.receiptEmailSent) : false;
+  const isWhatsappAlreadySent =
+    'receiptWhatsappSent' in order ? Boolean(order.receiptWhatsappSent) : false;
 
   const handlePrint = () => {
     const itemsRows = order.items
@@ -126,6 +130,16 @@ export const CustomerReceiptModal: React.FC<CustomerReceiptModalProps> = ({
           <div style="display: flex; justify-content: space-between;">
             <span>Email Penerima:</span>
             <span>${order.customerEmail}</span>
+          </div>
+          `
+              : ''
+          }
+          ${
+            order.customerWhatsapp
+              ? `
+          <div style="display: flex; justify-content: space-between;">
+            <span>WhatsApp:</span>
+            <span>${formatWhatsappDisplay(order.customerWhatsapp)}</span>
           </div>
           `
               : ''
@@ -218,6 +232,7 @@ Tiket: ${order.orderNumber}
 Meja: ${order.tableNumber}
 Pemesan: ${order.customerName}
 Email: ${order.customerEmail || '-'}
+WhatsApp: ${order.customerWhatsapp ? formatWhatsappDisplay(order.customerWhatsapp) : '-'}
 Waktu: ${order.time}
 Total: ${formatRupiah(order.total)}
 Metode: ${order.paymentMethod}`;
@@ -309,6 +324,14 @@ Metode: ${order.paymentMethod}`;
                   </span>
                 </div>
               )}
+              {order.customerWhatsapp && (
+                <div className="flex justify-between items-center text-[10px]">
+                  <span>WhatsApp:</span>
+                  <span className="truncate max-w-[170px] text-neutral-700 font-semibold">
+                    {formatWhatsappDisplay(order.customerWhatsapp)}
+                  </span>
+                </div>
+              )}
               <div className="flex justify-between">
                 <span>Waktu Order:</span>
                 <span>{order.time}</span>
@@ -371,22 +394,38 @@ Metode: ${order.paymentMethod}`;
             </div>
 
             {/* Delivery Confirmation */}
-            {order.customerEmail && (
+            {(order.customerEmail || order.customerWhatsapp) && (
               <div
-                className={`pt-2 text-center text-[10px] p-1.5 rounded-lg border ${
+                className={`pt-2 text-center text-[10px] p-1.5 rounded-lg border space-y-1 ${
                   isOrderPaid
                     ? 'text-emerald-800 bg-emerald-50 border-emerald-200'
                     : 'text-amber-900 bg-amber-50 border-amber-200'
                 }`}
               >
-                <span>
-                  {isOrderPaid
-                    ? isReceiptAlreadySent
-                      ? 'E-Receipt Terkirim ke: '
-                      : 'Siap Dikirim ke: '
-                    : 'Menunggu Bayar (Tujuan Email): '}
-                </span>
-                <strong className="block font-mono">{order.customerEmail}</strong>
+                {order.customerEmail && (
+                  <div>
+                    <span>
+                      {isOrderPaid
+                        ? isReceiptAlreadySent
+                          ? 'E-Receipt Terkirim ke: '
+                          : 'Email Siap Dikirim ke: '
+                        : 'Menunggu Bayar (Tujuan Email): '}
+                    </span>
+                    <strong className="block font-mono">{order.customerEmail}</strong>
+                  </div>
+                )}
+                {order.customerWhatsapp && (
+                  <div className="flex items-center justify-center gap-1 text-[9.5px] font-mono">
+                    <Phone className="w-3 h-3 shrink-0" />
+                    <span>
+                      {isOrderPaid
+                        ? isWhatsappAlreadySent
+                          ? `WA Terkirim (${formatWhatsappDisplay(order.customerWhatsapp)})`
+                          : `WA Kasir (${formatWhatsappDisplay(order.customerWhatsapp)})`
+                        : `WA Menunggu Lunas (${formatWhatsappDisplay(order.customerWhatsapp)})`}
+                    </span>
+                  </div>
+                )}
               </div>
             )}
 

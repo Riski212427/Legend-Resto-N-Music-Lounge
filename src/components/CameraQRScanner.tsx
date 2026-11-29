@@ -353,7 +353,7 @@ export const CameraQRScanner: React.FC<CameraQRScannerProps> = ({
                 </label>
               </div>
 
-              {/* Direct Table Selector (Always available if camera denied or for testing) */}
+              {/* Direct Table Selector (Fallback when camera is unavailable) */}
               <div className={`pt-2 border-t ${isDark ? 'border-neutral-800' : 'border-neutral-200'}`}>
                 <div className="flex items-center justify-between mb-1.5">
                   <span className={`text-[10px] font-semibold ${isDark ? 'text-neutral-400' : 'text-neutral-600'}`}>

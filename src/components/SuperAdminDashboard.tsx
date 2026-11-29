@@ -9,7 +9,6 @@ import {
   Receipt,
   Users,
   Settings,
-  RefreshCw,
   Search,
   CheckCircle2,
   AlertCircle,
@@ -28,7 +27,6 @@ import {
   ExternalLink,
   SlidersHorizontal,
   ChevronRight,
-  AlertTriangle,
   User,
   Lock,
   MessageSquareQuote,
@@ -46,7 +44,10 @@ import {
   Mail,
   Send,
   Copy,
-  Loader2
+  Loader2,
+  Phone,
+  Eye,
+  EyeOff
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { OrderStore, StoreOrder } from '../data/orderStore';
@@ -62,6 +63,13 @@ import {
   sendReceiptViaAppsScript,
   GOOGLE_APPS_SCRIPT_CODE
 } from '../utils/emailReceipt';
+import {
+  getWhatsappCloudConfig,
+  saveWhatsappCloudConfig,
+  isWhatsappCloudConfigured,
+  sendReceiptViaWhatsappCloud,
+  META_WA_UTILITY_TEMPLATE_GUIDE
+} from '../utils/whatsappReceipt';
 import { downloadStaticQrisPng } from '../utils/qrisDownload';
 
 interface SuperAdminDashboardProps {
@@ -86,9 +94,6 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
   // Financial Chart Timeframe Filter: 'harian' | 'mingguan' | 'bulanan'
   const [chartPeriod, setChartPeriod] = useState<'harian' | 'mingguan' | 'bulanan'>('harian');
 
-  // In-app modals state
-  const [isResetModalOpen, setIsResetModalOpen] = useState(false);
-
   // Google Apps Script E-Receipt Config State
   const [receiptScriptUrl, setReceiptScriptUrl] = useState(() => getReceiptScriptUrl());
   const [receiptScriptSaved, setReceiptScriptSaved] = useState(false);
@@ -100,6 +105,20 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
   } | null>(null);
   const [copiedScriptCode, setCopiedScriptCode] = useState(false);
   const [showScriptGuide, setShowScriptGuide] = useState(false);
+
+  // Meta WhatsApp Business Cloud API Config State
+  const [waConfig, setWaConfig] = useState(() => getWhatsappCloudConfig());
+  const [showWaToken, setShowWaToken] = useState(false);
+  const [waSavedFeedback, setWaSavedFeedback] = useState(false);
+  const [testWaNumber, setTestWaNumber] = useState('');
+  const [isTestingWa, setIsTestingWa] = useState(false);
+  const [testWaFeedback, setTestWaFeedback] = useState<{
+    type: 'success' | 'error';
+    text: string;
+  } | null>(null);
+  const [showWaGuide, setShowWaGuide] = useState(false);
+  const [copiedWaTemplate, setCopiedWaTemplate] = useState(false);
+
   const [orderToVoid, setOrderToVoid] = useState<{ id: string; orderNumber: string } | null>(null);
   const [toastMsg, setToastMsg] = useState<string | null>(null);
 
@@ -328,13 +347,6 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
     }
   };
 
-  // Execute reset demo
-  const handleExecuteResetDemo = () => {
-    OrderStore.resetDemoOrders();
-    setIsResetModalOpen(false);
-    showNotification('Database riwayat pesanan berhasil direset ke data demo!');
-  };
-
   // Execute void order
   const handleExecuteVoidOrder = () => {
     if (orderToVoid) {
@@ -451,12 +463,12 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
   // Dynamic Chart & Period Aggregation
   const chartData = useMemo(() => {
     const lunasOrders = orders.filter((o) => o.isPaid || o.status === 'lunas');
+    const now = new Date();
 
     if (chartPeriod === 'harian') {
       // 7 Hari Terakhir
       const days = ['Min', 'Sen', 'Sel', 'Rab', 'Kam', 'Jum', 'Sab'];
       const result: { label: string; dateStr: string; revenue: number; orderCount: number }[] = [];
-      const now = new Date();
 
       for (let i = 6; i >= 0; i--) {
         const d = new Date(now);
@@ -464,7 +476,6 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
         const dayLabel = days[d.getDay()];
         const dateStr = d.toLocaleDateString('id-ID', { day: 'numeric', month: 'short' });
 
-        // Sum revenue of orders matching this day
         const dayOrders = lunasOrders.filter((o) => {
           const od = new Date(o.timestamp);
           return (
@@ -474,36 +485,65 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
           );
         });
 
-        // Add dummy base distribution for demo vibrancy if no orders exist for that day
-        const seedRevenue = dayOrders.reduce((s, o) => s + o.total, 0);
         result.push({
           label: `${dayLabel} (${dateStr})`,
           dateStr,
-          revenue: seedRevenue > 0 ? seedRevenue : (i === 0 ? stats.totalOmzet || 150000 : 80000 + (i * 35000)),
-          orderCount: dayOrders.length > 0 ? dayOrders.length : Math.max(1, i + 1),
+          revenue: dayOrders.reduce((s, o) => s + o.total, 0),
+          orderCount: dayOrders.length,
         });
       }
       return result;
     } else if (chartPeriod === 'mingguan') {
-      // 4 Minggu Terakhir
-      return [
-        { label: 'Minggu 1', dateStr: '01 - 07 Okt', revenue: Math.round(stats.totalOmzet * 0.28) || 320000, orderCount: 4 },
-        { label: 'Minggu 2', dateStr: '08 - 14 Okt', revenue: Math.round(stats.totalOmzet * 0.24) || 280000, orderCount: 3 },
-        { label: 'Minggu 3', dateStr: '15 - 21 Okt', revenue: Math.round(stats.totalOmzet * 0.32) || 450000, orderCount: 5 },
-        { label: 'Minggu 4', dateStr: '22 - 28 Okt', revenue: Math.round(stats.totalOmzet * 0.16) || 190000, orderCount: 2 },
-      ];
+      // 4 Minggu Terakhir (rentang 7 hari per minggu)
+      const result: { label: string; dateStr: string; revenue: number; orderCount: number }[] = [];
+      for (let w = 3; w >= 0; w--) {
+        const endDate = new Date(now);
+        endDate.setHours(23, 59, 59, 999);
+        endDate.setDate(endDate.getDate() - w * 7);
+
+        const startDate = new Date(endDate);
+        startDate.setHours(0, 0, 0, 0);
+        startDate.setDate(startDate.getDate() - 6);
+
+        const weekOrders = lunasOrders.filter((o) => {
+          const od = new Date(o.timestamp);
+          return od >= startDate && od <= endDate;
+        });
+
+        const startStr = startDate.toLocaleDateString('id-ID', { day: '2-digit', month: 'short' });
+        const endStr = endDate.toLocaleDateString('id-ID', { day: '2-digit', month: 'short' });
+
+        result.push({
+          label: `Minggu ${4 - w}`,
+          dateStr: `${startStr} - ${endStr}`,
+          revenue: weekOrders.reduce((s, o) => s + o.total, 0),
+          orderCount: weekOrders.length,
+        });
+      }
+      return result;
     } else {
       // 6 Bulan Terakhir
-      return [
-        { label: 'Mei', dateStr: 'Mei 2026', revenue: 4200000, orderCount: 48 },
-        { label: 'Jun', dateStr: 'Jun 2026', revenue: 5100000, orderCount: 62 },
-        { label: 'Jul', dateStr: 'Jul 2026', revenue: 6800000, orderCount: 78 },
-        { label: 'Agu', dateStr: 'Agu 2026', revenue: 6100000, orderCount: 70 },
-        { label: 'Sep', dateStr: 'Sep 2026', revenue: 7400000, orderCount: 85 },
-        { label: 'Okt', dateStr: 'Okt 2026', revenue: stats.totalOmzet || 8200000, orderCount: stats.lunasCount || 92 },
-      ];
+      const result: { label: string; dateStr: string; revenue: number; orderCount: number }[] = [];
+      for (let m = 5; m >= 0; m--) {
+        const d = new Date(now.getFullYear(), now.getMonth() - m, 1);
+        const monthShort = d.toLocaleDateString('id-ID', { month: 'short' });
+        const monthYear = d.toLocaleDateString('id-ID', { month: 'short', year: 'numeric' });
+
+        const monthOrders = lunasOrders.filter((o) => {
+          const od = new Date(o.timestamp);
+          return od.getFullYear() === d.getFullYear() && od.getMonth() === d.getMonth();
+        });
+
+        result.push({
+          label: monthShort,
+          dateStr: monthYear,
+          revenue: monthOrders.reduce((s, o) => s + o.total, 0),
+          orderCount: monthOrders.length,
+        });
+      }
+      return result;
     }
-  }, [orders, chartPeriod, stats]);
+  }, [orders, chartPeriod]);
 
   const maxChartRevenue = useMemo(() => {
     return Math.max(...chartData.map((d) => d.revenue), 100000);
@@ -769,21 +809,6 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
           >
             {isDark ? <Sun className="w-4 h-4 text-amber-400" /> : <Moon className="w-4 h-4 text-neutral-700" />}
             <span className="hidden md:inline">{isDark ? 'Light' : 'Dark'}</span>
-          </button>
-
-          {/* Button: Reset Demo Data with In-App Modal */}
-          <button
-            type="button"
-            onClick={() => setIsResetModalOpen(true)}
-            className={`p-2 rounded-xl border transition-colors flex items-center gap-1.5 text-xs font-semibold cursor-pointer active:scale-95 ${
-              isDark
-                ? 'bg-neutral-800 hover:bg-neutral-700 text-neutral-300 hover:text-amber-300 border-neutral-700'
-                : 'bg-neutral-200 hover:bg-neutral-300 text-neutral-800 border-neutral-300'
-            }`}
-            title="Reset Database ke Pesanan Demo"
-          >
-            <RefreshCw className="w-4 h-4 text-amber-500" />
-            <span className="hidden md:inline">Reset Demo</span>
           </button>
 
           {/* Button: Logout directly */}
@@ -1976,6 +2001,351 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
                 </div>
               </div>
 
+              {/* Meta WhatsApp Business Cloud API Integration Card */}
+              <div
+                className={`p-4 border rounded-2xl space-y-3 ${
+                  isDark ? 'bg-neutral-800/60 border-emerald-500/30' : 'bg-neutral-50 border-emerald-300'
+                }`}
+              >
+                <div className={`flex flex-wrap items-center justify-between gap-2 pb-2 border-b ${
+                  isDark ? 'border-neutral-700/50' : 'border-neutral-200'
+                }`}>
+                  <div className={`flex items-center gap-2 font-bold text-xs uppercase tracking-wider ${
+                    isDark ? 'text-emerald-400' : 'text-emerald-800'
+                  }`}>
+                    <Phone className="w-4 h-4 text-emerald-500" />
+                    <span>Kirim Struk WhatsApp Resmi (Meta Cloud API)</span>
+                  </div>
+                  <span
+                    className={`text-[10px] font-bold px-2 py-0.5 rounded-full border ${
+                      isWhatsappCloudConfigured(waConfig)
+                        ? isDark
+                          ? 'text-emerald-400 bg-emerald-500/20 border-emerald-500/30'
+                          : 'text-emerald-800 bg-emerald-100 border-emerald-300'
+                        : isDark
+                        ? 'text-amber-400 bg-amber-500/15 border-amber-500/30'
+                        : 'text-amber-900 bg-amber-100 border-amber-300'
+                    }`}
+                  >
+                    {isWhatsappCloudConfigured(waConfig) ? 'Terhubung' : 'Belum Diatur'}
+                  </span>
+                </div>
+
+                <p className={`text-xs leading-relaxed ${isDark ? 'text-neutral-400' : 'text-neutral-600'}`}>
+                  Kirim struk pembayaran resmi secara otomatis dari sisi kasir ke nomor WhatsApp pelanggan begitu pesanan dikonfirmasi <strong>LUNAS</strong>, menggunakan jalur resmi <strong>Meta WhatsApp Business Cloud API</strong> (Utility Template, anti-blokir).
+                </p>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div className="space-y-1">
+                    <label className={`text-[11px] font-semibold block ${isDark ? 'text-neutral-400' : 'text-neutral-700'}`}>
+                      Phone Number ID (dari Meta Developers):
+                    </label>
+                    <input
+                      type="text"
+                      value={waConfig.phoneNumberId}
+                      onChange={(e) => {
+                        setWaConfig((prev) => ({ ...prev, phoneNumberId: e.target.value }));
+                        setWaSavedFeedback(false);
+                      }}
+                      placeholder="Contoh: 123456789012345"
+                      className={`w-full px-3 py-2 border rounded-xl text-xs font-mono focus:outline-none focus:border-emerald-500 ${
+                        isDark
+                          ? 'bg-neutral-900 border-neutral-700 text-neutral-100 placeholder:text-neutral-600'
+                          : 'bg-white border-neutral-300 text-neutral-900'
+                      }`}
+                    />
+                  </div>
+
+                  <div className="space-y-1">
+                    <label className={`text-[11px] font-semibold block ${isDark ? 'text-neutral-400' : 'text-neutral-700'}`}>
+                      Access Token Meta (System User Permanent):
+                    </label>
+                    <div className="relative flex items-center">
+                      <input
+                        type={showWaToken ? 'text' : 'password'}
+                        value={waConfig.accessToken}
+                        onChange={(e) => {
+                          setWaConfig((prev) => ({ ...prev, accessToken: e.target.value }));
+                          setWaSavedFeedback(false);
+                        }}
+                        placeholder="EAAG..."
+                        className={`w-full pl-3 pr-9 py-2 border rounded-xl text-xs font-mono focus:outline-none focus:border-emerald-500 ${
+                          isDark
+                            ? 'bg-neutral-900 border-neutral-700 text-neutral-100 placeholder:text-neutral-600'
+                            : 'bg-white border-neutral-300 text-neutral-900'
+                        }`}
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowWaToken((prev) => !prev)}
+                        className="absolute right-2.5 text-neutral-500 hover:text-neutral-300 cursor-pointer"
+                        title={showWaToken ? 'Sembunyikan Token' : 'Tampilkan Token'}
+                      >
+                        {showWaToken ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="space-y-1">
+                    <label className={`text-[11px] font-semibold block ${isDark ? 'text-neutral-400' : 'text-neutral-700'}`}>
+                      Nama Template Utility (Disetujui Meta):
+                    </label>
+                    <input
+                      type="text"
+                      value={waConfig.templateName}
+                      onChange={(e) => {
+                        setWaConfig((prev) => ({ ...prev, templateName: e.target.value }));
+                        setWaSavedFeedback(false);
+                      }}
+                      placeholder="struk_pembayaran"
+                      className={`w-full px-3 py-2 border rounded-xl text-xs font-mono focus:outline-none focus:border-emerald-500 ${
+                        isDark
+                          ? 'bg-neutral-900 border-neutral-700 text-neutral-100 placeholder:text-neutral-600'
+                          : 'bg-white border-neutral-300 text-neutral-900'
+                      }`}
+                    />
+                  </div>
+
+                  <div className="space-y-1">
+                    <label className={`text-[11px] font-semibold block ${isDark ? 'text-neutral-400' : 'text-neutral-700'}`}>
+                      Kode Bahasa Template:
+                    </label>
+                    <input
+                      type="text"
+                      value={waConfig.languageCode}
+                      onChange={(e) => {
+                        setWaConfig((prev) => ({ ...prev, languageCode: e.target.value }));
+                        setWaSavedFeedback(false);
+                      }}
+                      placeholder="id"
+                      className={`w-full px-3 py-2 border rounded-xl text-xs font-mono focus:outline-none focus:border-emerald-500 ${
+                        isDark
+                          ? 'bg-neutral-900 border-neutral-700 text-neutral-100 placeholder:text-neutral-600'
+                          : 'bg-white border-neutral-300 text-neutral-900'
+                      }`}
+                    />
+                  </div>
+                </div>
+
+                <div className="space-y-1">
+                  <label className={`text-[11px] font-semibold block ${isDark ? 'text-neutral-400' : 'text-neutral-700'}`}>
+                    URL Backend / Relay Proxy (Opsional — isi jika ingin token disimpan di server/VPS):
+                  </label>
+                  <div className="flex flex-col sm:flex-row gap-2">
+                    <input
+                      type="url"
+                      value={waConfig.webhookRelayUrl}
+                      onChange={(e) => {
+                        setWaConfig((prev) => ({ ...prev, webhookRelayUrl: e.target.value }));
+                        setWaSavedFeedback(false);
+                      }}
+                      placeholder="https://api.restoanda.com/wa/send-receipt (kosongkan jika pakai direct Meta Graph API)"
+                      className={`flex-1 px-3 py-2 border rounded-xl text-xs font-mono focus:outline-none focus:border-emerald-500 ${
+                        isDark
+                          ? 'bg-neutral-900 border-neutral-700 text-neutral-100 placeholder:text-neutral-600'
+                          : 'bg-white border-neutral-300 text-neutral-900'
+                      }`}
+                    />
+                    <button
+                      type="button"
+                      onClick={() => {
+                        saveWhatsappCloudConfig(waConfig);
+                        setWaSavedFeedback(true);
+                        setTestWaFeedback(null);
+                        showNotification('Pengaturan Meta WhatsApp Cloud API berhasil disimpan!');
+                        setTimeout(() => setWaSavedFeedback(false), 3000);
+                      }}
+                      className="px-4 py-2 bg-emerald-500 hover:bg-emerald-400 text-neutral-950 font-bold text-xs rounded-xl transition-colors cursor-pointer shrink-0"
+                    >
+                      {waSavedFeedback ? 'Tersimpan ✓' : 'Simpan Config WA'}
+                    </button>
+                  </div>
+                </div>
+
+                {/* Test Send WhatsApp Box */}
+                <div className={`pt-2 border-t space-y-2 ${isDark ? 'border-neutral-700/40' : 'border-neutral-200'}`}>
+                  <label className={`text-[11px] font-semibold block ${isDark ? 'text-neutral-400' : 'text-neutral-700'}`}>
+                    Uji Kirim Struk WhatsApp Percobaan:
+                  </label>
+                  <div className="flex flex-col sm:flex-row gap-2">
+                    <input
+                      type="tel"
+                      value={testWaNumber}
+                      onChange={(e) => setTestWaNumber(e.target.value)}
+                      placeholder="Masukkan nomor WA tujuan tes (misal: 081234567890)"
+                      className={`flex-1 px-3 py-2 border rounded-xl text-xs font-mono focus:outline-none focus:border-emerald-500 ${
+                        isDark
+                          ? 'bg-neutral-900 border-neutral-700 text-neutral-100 placeholder:text-neutral-600'
+                          : 'bg-white border-neutral-300 text-neutral-900'
+                      }`}
+                    />
+                    <button
+                      type="button"
+                      disabled={isTestingWa}
+                      onClick={async () => {
+                        setIsTestingWa(true);
+                        setTestWaFeedback(null);
+                        const sampleOrder = {
+                          orderNumber: '#LEGEND-TEST',
+                          tableNumber: 'Meja 01',
+                          customerName: 'Tamu Percobaan',
+                          customerWhatsapp: testWaNumber.trim(),
+                          items: [
+                            {
+                              menu: { name: 'Sate Kambing Legend', price: 70000 },
+                              quantity: 1,
+                              selectedOption: 'Sedang',
+                            },
+                            {
+                              menu: { name: 'Es Teh Manis Lounge', price: 15000 },
+                              quantity: 2,
+                            },
+                          ],
+                          total: 100000,
+                          time: '19:30 WIB',
+                          paymentMethod: 'QRIS Online',
+                          notes: 'Tes pengiriman struk via Meta Cloud API',
+                        };
+                        const res = await sendReceiptViaWhatsappCloud(sampleOrder, waConfig);
+                        setIsTestingWa(false);
+                        setTestWaFeedback({
+                          type: res.ok ? 'success' : 'error',
+                          text: res.message,
+                        });
+                      }}
+                      className={`px-4 py-2 border font-bold text-xs rounded-xl transition-colors flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-60 shrink-0 ${
+                        isDark
+                          ? 'bg-neutral-900 hover:bg-neutral-700 text-emerald-400 border-emerald-500/40'
+                          : 'bg-emerald-100 hover:bg-emerald-200 text-emerald-900 border-emerald-400'
+                      }`}
+                    >
+                      {isTestingWa ? (
+                        <>
+                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                          <span>Mengirim...</span>
+                        </>
+                      ) : (
+                        <>
+                          <Send className="w-3.5 h-3.5" />
+                          <span>Kirim WA Tes</span>
+                        </>
+                      )}
+                    </button>
+                  </div>
+
+                  {testWaFeedback && (
+                    <div
+                      className={`p-2.5 rounded-xl border text-[11px] flex items-start gap-2 ${
+                        testWaFeedback.type === 'success'
+                          ? isDark
+                            ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-400'
+                            : 'bg-emerald-50 border-emerald-300 text-emerald-800'
+                          : isDark
+                          ? 'bg-rose-500/15 border-rose-500/40 text-rose-300'
+                          : 'bg-rose-50 border-rose-300 text-rose-700'
+                      }`}
+                    >
+                      {testWaFeedback.type === 'success' ? (
+                        <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5" />
+                      ) : (
+                        <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                      )}
+                      <span>{testWaFeedback.text}</span>
+                    </div>
+                  )}
+                </div>
+
+                {/* Toggle Meta Cloud API Setup Guide & Template */}
+                <div className="pt-1">
+                  <button
+                    type="button"
+                    onClick={() => setShowWaGuide((prev) => !prev)}
+                    className={`text-[11px] font-bold hover:underline flex items-center gap-1 cursor-pointer ${
+                      isDark ? 'text-emerald-400' : 'text-emerald-700'
+                    }`}
+                  >
+                    <Info className="w-3.5 h-3.5" />
+                    <span>
+                      {showWaGuide
+                        ? 'Sembunyikan Panduan Meta Cloud API & Contoh Template'
+                        : 'Lihat Panduan Setup Meta Cloud API & Template Utility'}
+                    </span>
+                  </button>
+
+                  {showWaGuide && (
+                    <div
+                      className={`mt-2.5 p-3.5 rounded-xl border space-y-2.5 text-[11px] ${
+                        isDark
+                          ? 'bg-neutral-950/80 border-neutral-800 text-neutral-300'
+                          : 'bg-white border-neutral-300 text-neutral-700'
+                      }`}
+                    >
+                      <ol className="list-decimal list-inside space-y-1 leading-relaxed">
+                        <li>
+                          Buka <strong>developers.facebook.com</strong> &gt; Create App &gt; pilih tipe <strong>Business</strong> &gt; tambahkan produk <strong>WhatsApp</strong>.
+                        </li>
+                        <li>
+                          Daftarkan nomor HP khusus resto (yang belum terdaftar di WA Biasa/WA Business HP) pada menu <strong>WhatsApp &gt; API Setup</strong>, lalu catat <strong>Phone Number ID</strong>.
+                        </li>
+                        <li>
+                          Di <strong>Meta Business Settings &gt; System Users</strong>, buat System User (Admin), tambahkan aset App WhatsApp, lalu generate <strong>Permanent Access Token</strong> dengan izin <code>whatsapp_business_messaging</code>.
+                        </li>
+                        <li>
+                          Aktifkan metode pembayaran di Meta Business Manager (tarif pesan Utility resmi ±Rp200–Rp350/struk), lalu buat <strong>Message Template</strong> kategori <strong>UTILITY</strong> sesuai format di bawah ini.
+                        </li>
+                      </ol>
+
+                      <div className="flex items-center justify-between pt-1">
+                        <span className="font-mono text-[10px] text-neutral-500">Format Template Utility Meta</span>
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            try {
+                              if (navigator.clipboard?.writeText) {
+                                await navigator.clipboard.writeText(META_WA_UTILITY_TEMPLATE_GUIDE);
+                              } else {
+                                throw new Error('Clipboard API unavailable');
+                              }
+                            } catch {
+                              const textarea = document.createElement('textarea');
+                              textarea.value = META_WA_UTILITY_TEMPLATE_GUIDE;
+                              textarea.style.position = 'fixed';
+                              textarea.style.opacity = '0';
+                              document.body.appendChild(textarea);
+                              textarea.select();
+                              document.execCommand('copy');
+                              document.body.removeChild(textarea);
+                            }
+                            setCopiedWaTemplate(true);
+                            setTimeout(() => setCopiedWaTemplate(false), 2500);
+                          }}
+                          className={`px-2.5 py-1 border rounded-lg text-[10px] font-bold flex items-center gap-1 cursor-pointer ${
+                            isDark
+                              ? 'bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-400 border-emerald-500/30'
+                              : 'bg-emerald-100 hover:bg-emerald-200 text-emerald-900 border-emerald-300'
+                          }`}
+                        >
+                          {copiedWaTemplate ? (
+                            <Check className={`w-3 h-3 ${isDark ? 'text-emerald-400' : 'text-emerald-700'}`} />
+                          ) : (
+                            <Copy className="w-3 h-3" />
+                          )}
+                          <span>{copiedWaTemplate ? 'Template Tersalin!' : 'Salin Format Template'}</span>
+                        </button>
+                      </div>
+
+                      <pre className={`p-2.5 rounded-lg border text-[10px] font-mono overflow-x-auto leading-relaxed ${
+                        isDark
+                          ? 'bg-neutral-900 border-neutral-800 text-emerald-200/90'
+                          : 'bg-neutral-100 border-neutral-300 text-neutral-800'
+                      }`}>
+                        {META_WA_UTILITY_TEMPLATE_GUIDE}
+                      </pre>
+                    </div>
+                  )}
+                </div>
+              </div>
+
               {/* Staff Credentials Form */}
               <form onSubmit={handleSaveCredentials} className="space-y-6">
                 {/* Super Admin Credentials */}
@@ -2092,32 +2462,6 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
                   Simpan Perubahan Kredensial Staf
                 </button>
               </form>
-            </div>
-
-            {/* Danger Zone: Reset Data */}
-            <div
-              className={`border border-rose-500/30 rounded-3xl p-6 shadow-sm space-y-3 ${
-                isDark ? 'bg-neutral-900' : 'bg-white'
-              }`}
-            >
-              <div className="flex items-center gap-2 text-rose-500">
-                <AlertTriangle className="w-4 h-4 shrink-0" />
-                <h4 className="text-xs font-bold uppercase tracking-wider">Zona Pengaturan Khusus Super Admin</h4>
-              </div>
-              <p className={`text-xs leading-relaxed ${isDark ? 'text-neutral-400' : 'text-neutral-600'}`}>
-                Fitur reset data demo telah dipindahkan sepenuhnya ke Super Admin. Kasir operasional tidak memiliki akses untuk mereset pesanan resto.
-              </p>
-              <button
-                type="button"
-                onClick={() => setIsResetModalOpen(true)}
-                className={`px-4 py-2 border rounded-xl text-xs font-bold transition-colors cursor-pointer active:scale-95 ${
-                  isDark
-                    ? 'bg-rose-500/20 hover:bg-rose-500/30 text-rose-400 border-rose-500/40'
-                    : 'bg-rose-50 hover:bg-rose-100 text-rose-700 border-rose-300'
-                }`}
-              >
-                Reset Database Pesanan Demo
-              </button>
             </div>
           </div>
         )}
@@ -2335,53 +2679,6 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
           </div>
         )}
       </AnimatePresence>
-
-      {/* MODAL: KONFIRMASI RESET PESANAN DEMO */}
-      {isResetModalOpen && (
-        <div className={`fixed inset-0 z-50 backdrop-blur-sm flex items-center justify-center p-4 ${
-          isDark ? 'bg-neutral-950/80' : 'bg-neutral-900/50'
-        }`}>
-          <motion.div
-            initial={{ opacity: 0, scale: 0.95 }}
-            animate={{ opacity: 1, scale: 1 }}
-            className={`border rounded-3xl p-6 max-w-sm w-full space-y-4 shadow-2xl text-center ${
-              isDark ? 'bg-neutral-900 border-amber-500/40 text-neutral-100' : 'bg-white border-amber-300 text-neutral-900'
-            }`}
-          >
-            <div className={`w-12 h-12 rounded-2xl flex items-center justify-center mx-auto border ${
-              isDark ? 'bg-rose-500/20 text-rose-400 border-rose-500/30' : 'bg-rose-100 text-rose-600 border-rose-300'
-            }`}>
-              <RefreshCw className="w-6 h-6" />
-            </div>
-            <div>
-              <h3 className={`text-base font-bold ${isDark ? 'text-white' : 'text-neutral-900'}`}>Reset Riwayat Pesanan?</h3>
-              <p className={`text-xs mt-1 ${isDark ? 'text-neutral-400' : 'text-neutral-600'}`}>
-                Seluruh data pesanan berjalan akan dikembalikan ke data awal demo resto (Meja 01, Meja 03, Meja 07).
-              </p>
-            </div>
-            <div className="flex gap-2">
-              <button
-                type="button"
-                onClick={() => setIsResetModalOpen(false)}
-                className={`flex-1 py-2.5 font-bold text-xs rounded-xl cursor-pointer ${
-                  isDark
-                    ? 'bg-neutral-800 hover:bg-neutral-700 text-neutral-300'
-                    : 'bg-neutral-200 hover:bg-neutral-300 text-neutral-800'
-                }`}
-              >
-                Batal
-              </button>
-              <button
-                type="button"
-                onClick={handleExecuteResetDemo}
-                className="flex-1 py-2.5 bg-rose-600 hover:bg-rose-500 text-white font-bold text-xs rounded-xl shadow-md cursor-pointer"
-              >
-                Ya, Reset Demo
-              </button>
-            </div>
-          </motion.div>
-        </div>
-      )}
 
       {/* MODAL: KONFIRMASI HAPUS / VOID TIKET */}
       {orderToVoid && (

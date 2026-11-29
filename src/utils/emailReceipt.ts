@@ -2,11 +2,21 @@ import { RESTO_INFO } from '../data/restoInfo';
 
 export const RECEIPT_SCRIPT_STORAGE_KEY = 'legend_receipt_script_url';
 
-// Opsional: isi via environment variable VITE_RECEIPT_SCRIPT_URL atau paste URL Web App Google Apps Script di sini
-// agar otomatis aktif di semua HP pelanggan saat dibuka lewat GitHub Pages / Vercel.
-export const DEFAULT_RECEIPT_SCRIPT_URL =
-  import.meta.env.VITE_RECEIPT_SCRIPT_URL ||
+export const FALLBACK_RECEIPT_SCRIPT_URL =
   'https://script.google.com/macros/s/AKfycbzgjrPcvF1QoG3BLcmBtrC6c-6MnN9lkHljS-lV51Z5XaEGLGtZ8pgatXZi17ewGJeT/exec';
+
+export function isValidAppsScriptUrl(url: string): boolean {
+  const clean = url.trim();
+  return /^https:\/\/script\.google\.com\/macros\/s\/.+\/exec(\?.*)?$/i.test(clean);
+}
+
+const ENV_RECEIPT_SCRIPT_URL = (import.meta.env.VITE_RECEIPT_SCRIPT_URL || '').trim();
+
+// Hanya gunakan VITE_RECEIPT_SCRIPT_URL jika berupa URL Web App /exec yang valid;
+// jika tidak, pertahankan link Apps Script resmi yang sudah terpasang.
+export const DEFAULT_RECEIPT_SCRIPT_URL = isValidAppsScriptUrl(ENV_RECEIPT_SCRIPT_URL)
+  ? ENV_RECEIPT_SCRIPT_URL
+  : FALLBACK_RECEIPT_SCRIPT_URL;
 
 export interface ReceiptOrderPayload {
   orderNumber: string;
@@ -45,7 +55,7 @@ export function getReceiptScriptUrl(): string {
   if (typeof window !== 'undefined') {
     try {
       const stored = localStorage.getItem(RECEIPT_SCRIPT_STORAGE_KEY);
-      if (stored && stored.trim()) {
+      if (stored && isValidAppsScriptUrl(stored)) {
         return stored.trim();
       }
     } catch {
@@ -67,11 +77,6 @@ export function saveReceiptScriptUrl(url: string): void {
   } catch (e) {
     console.warn('Failed to save receipt script URL:', e);
   }
-}
-
-export function isValidAppsScriptUrl(url: string): boolean {
-  const clean = url.trim();
-  return /^https:\/\/script\.google\.com\/macros\/s\/.+\/exec(\?.*)?$/i.test(clean);
 }
 
 function escapeHtml(text: string): string {

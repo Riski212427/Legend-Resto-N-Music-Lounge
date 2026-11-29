@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import {
   User,
   Mail,
+  Phone,
   Lock,
   CheckCircle2,
   QrCode,
@@ -14,6 +15,7 @@ import {
   X
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
+import { isValidWhatsappNumber, normalizeWhatsappNumber } from '../utils/whatsappReceipt';
 
 const DEFAULT_TABLES = [
   'Meja 01', 'Meja 02', 'Meja 03', 'Meja 04', 'Meja 05',
@@ -26,11 +28,12 @@ interface CustomerProfileModalProps {
   tableNumber: string;
   initialName: string;
   initialEmail: string;
+  initialWhatsapp?: string;
   isDark: boolean;
   availableTables?: string[];
-  onSave: (name: string, email: string) => void;
+  onSave: (name: string, email: string, whatsapp: string) => void;
   onChangeTable?: (newTable: string) => void;
-  onScanNewTable?: (draftName: string, draftEmail: string) => void;
+  onScanNewTable?: (draftName: string, draftEmail: string, draftWhatsapp: string) => void;
   onClose?: () => void;
 }
 
@@ -39,6 +42,7 @@ export const CustomerProfileModal: React.FC<CustomerProfileModalProps> = ({
   tableNumber,
   initialName,
   initialEmail,
+  initialWhatsapp = '',
   isDark,
   availableTables = DEFAULT_TABLES,
   onSave,
@@ -48,6 +52,7 @@ export const CustomerProfileModal: React.FC<CustomerProfileModalProps> = ({
 }) => {
   const [name, setName] = useState(initialName);
   const [email, setEmail] = useState(initialEmail);
+  const [whatsapp, setWhatsapp] = useState(initialWhatsapp);
   const [error, setError] = useState<string | null>(null);
   const [isSwitchingTable, setIsSwitchingTable] = useState(false);
 
@@ -55,15 +60,17 @@ export const CustomerProfileModal: React.FC<CustomerProfileModalProps> = ({
     if (isOpen) {
       setName(initialName);
       setEmail(initialEmail);
+      setWhatsapp(initialWhatsapp);
       setError(null);
       setIsSwitchingTable(false);
     }
-  }, [isOpen, initialName, initialEmail]);
+  }, [isOpen, initialName, initialEmail, initialWhatsapp]);
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     const cleanName = name.trim();
     const cleanEmail = email.trim();
+    const cleanWhatsapp = normalizeWhatsappNumber(whatsapp);
 
     if (!cleanName || cleanName.length < 2) {
       setError('Mohon masukkan nama pemesan (minimal 2 huruf).');
@@ -76,8 +83,13 @@ export const CustomerProfileModal: React.FC<CustomerProfileModalProps> = ({
       return;
     }
 
+    if (!cleanWhatsapp || !isValidWhatsappNumber(whatsapp)) {
+      setError('Mohon masukkan nomor WhatsApp aktif yang valid (contoh: 081234567890) untuk menerima struk WA.');
+      return;
+    }
+
     setError(null);
-    onSave(cleanName, cleanEmail);
+    onSave(cleanName, cleanEmail, cleanWhatsapp);
   };
 
   if (!isOpen) return null;
@@ -129,7 +141,7 @@ export const CustomerProfileModal: React.FC<CustomerProfileModalProps> = ({
           </div>
 
           <p className={`text-xs leading-relaxed ${isDark ? 'text-neutral-400' : 'text-neutral-600'}`}>
-            Masukkan nama Anda dan alamat email aktif. Struk pembayaran digital (e-receipt) resmi akan dikirim otomatis ke email Anda setelah pemesanan.
+            Masukkan nama, alamat email, dan nomor WhatsApp aktif. Struk pembayaran digital resmi akan otomatis dikirim setelah pembayaran dikonfirmasi lunas oleh kasir.
           </p>
 
           {/* Table Number Card with Switch Table Option */}
@@ -238,7 +250,7 @@ export const CustomerProfileModal: React.FC<CustomerProfileModalProps> = ({
                     {onScanNewTable && (
                       <button
                         type="button"
-                        onClick={() => onScanNewTable(name, email)}
+                        onClick={() => onScanNewTable(name, email, whatsapp)}
                         className={`w-full py-2 px-3 rounded-xl border text-[11px] font-bold flex items-center justify-center gap-1.5 transition-all cursor-pointer active:scale-95 ${
                           isDark
                             ? 'bg-neutral-800/90 hover:bg-neutral-800 border-amber-500/30 text-amber-400'
@@ -320,7 +332,35 @@ export const CustomerProfileModal: React.FC<CustomerProfileModalProps> = ({
                 }`}
               />
               <span className={`text-[10px] block ${isDark ? 'text-neutral-500' : 'text-neutral-400'}`}>
-                Struk pembayaran resmi, rincian menu, dan kode transaksi akan otomatis dikirimkan ke email ini.
+                Struk pembayaran resmi, rincian menu, dan kode transaksi akan dikirimkan ke email ini setelah lunas.
+              </span>
+            </div>
+
+            {/* Input Nomor WhatsApp Penerima Struk */}
+            <div className="space-y-1">
+              <label
+                className={`block text-xs font-semibold flex items-center gap-1.5 ${
+                  isDark ? 'text-neutral-300' : 'text-neutral-700'
+                }`}
+              >
+                <Phone className="w-3.5 h-3.5 text-amber-500" />
+                <span>Nomor WhatsApp (Untuk Struk WA) *</span>
+              </label>
+              <input
+                type="tel"
+                inputMode="tel"
+                required
+                placeholder="081234567890"
+                value={whatsapp}
+                onChange={(e) => setWhatsapp(e.target.value)}
+                className={`w-full px-3.5 py-2.5 text-xs border rounded-xl font-mono focus:outline-none focus:border-amber-500 focus:ring-1 focus:ring-amber-500 transition-colors ${
+                  isDark
+                    ? 'bg-neutral-800 border-neutral-700 text-neutral-100 placeholder:text-neutral-500'
+                    : 'bg-neutral-100 border-neutral-300 text-neutral-900 placeholder:text-neutral-400'
+                }`}
+              />
+              <span className={`text-[10px] block ${isDark ? 'text-neutral-500' : 'text-neutral-400'}`}>
+                Contoh: 081234567890 (otomatis diformat ke 628... untuk pengiriman struk WA dari kasir).
               </span>
             </div>
 

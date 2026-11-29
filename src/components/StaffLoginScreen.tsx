@@ -8,8 +8,7 @@ import {
   Music,
   AlertCircle,
   Eye,
-  EyeOff,
-  Sparkles
+  EyeOff
 } from 'lucide-react';
 import { useTheme } from '../utils/theme';
 
@@ -46,19 +45,14 @@ export const StaffLoginScreen: React.FC<StaffLoginScreenProps> = ({
     }
   };
 
-  // Username & Password fields initialized with selected role's credentials
-  const initialCreds = getExpectedCredentials('superadmin');
-  const [username, setUsername] = useState(initialCreds.username);
-  const [password, setPassword] = useState(initialCreds.password);
+  const [username, setUsername] = useState('');
+  const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   const handleRoleChange = (newRole: StaffRole) => {
     setSelectedRole(newRole);
     setErrorMsg(null);
-    const creds = getExpectedCredentials(newRole);
-    setUsername(creds.username);
-    setPassword(creds.password);
   };
 
   const handleCredentialsSubmit = (e: React.FormEvent) => {
@@ -86,15 +80,8 @@ export const StaffLoginScreen: React.FC<StaffLoginScreenProps> = ({
     setErrorMsg(
       `Username atau Password ${
         selectedRole === 'superadmin' ? 'Super Admin' : 'Kasir'
-      } salah. Gunakan default: ${creds.username} / ${creds.password}`
+      } salah. Silakan periksa kembali kredensial Anda.`
     );
-  };
-
-  const handleQuickBypass = () => {
-    const creds = getExpectedCredentials(selectedRole);
-    setUsername(creds.username);
-    setPassword(creds.password);
-    onLoginSuccess(selectedRole);
   };
 
   return (
@@ -254,21 +241,16 @@ export const StaffLoginScreen: React.FC<StaffLoginScreenProps> = ({
         <form onSubmit={handleCredentialsSubmit} className="space-y-3.5">
           {/* Username Input */}
           <div className="space-y-1">
-            <div className="flex items-center justify-between">
-              <label className={`text-xs font-bold ${isDark ? 'text-neutral-300' : 'text-neutral-700'}`}>
-                Username:
-              </label>
-              <span className={`text-[10px] font-mono ${isDark ? 'text-amber-400/90' : 'text-amber-700'}`}>
-                Default: <strong>{selectedRole === 'superadmin' ? 'admin' : 'kasir'}</strong>
-              </span>
-            </div>
+            <label className={`text-xs font-bold block ${isDark ? 'text-neutral-300' : 'text-neutral-700'}`}>
+              Username:
+            </label>
             <div className="relative">
               <User className="w-4 h-4 text-neutral-500 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
               <input
                 type="text"
                 value={username}
                 onChange={(e) => setUsername(e.target.value)}
-                placeholder={selectedRole === 'superadmin' ? 'admin' : 'kasir'}
+                placeholder="Masukkan username..."
                 className={`w-full pl-10 pr-4 py-2.5 border focus:border-amber-500 rounded-xl text-sm focus:outline-none transition-colors ${
                   isDark
                     ? 'bg-neutral-800 border-neutral-700 text-neutral-100 placeholder:text-neutral-500'
@@ -281,14 +263,9 @@ export const StaffLoginScreen: React.FC<StaffLoginScreenProps> = ({
 
           {/* Password Input */}
           <div className="space-y-1">
-            <div className="flex items-center justify-between">
-              <label className={`text-xs font-bold ${isDark ? 'text-neutral-300' : 'text-neutral-700'}`}>
-                Password:
-              </label>
-              <span className={`text-[10px] font-mono ${isDark ? 'text-amber-400/90' : 'text-amber-700'}`}>
-                Default: <strong>{selectedRole === 'superadmin' ? 'admin123' : 'kasir123'}</strong>
-              </span>
-            </div>
+            <label className={`text-xs font-bold block ${isDark ? 'text-neutral-300' : 'text-neutral-700'}`}>
+              Password:
+            </label>
             <div className="relative">
               <Lock className="w-4 h-4 text-neutral-500 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
               <input
@@ -324,22 +301,6 @@ export const StaffLoginScreen: React.FC<StaffLoginScreenProps> = ({
             Masuk sebagai {selectedRole === 'superadmin' ? 'Super Admin' : 'Kasir'}
           </button>
         </form>
-
-        {/* Quick Bypass Button for Demo Testing */}
-        <button
-          type="button"
-          onClick={handleQuickBypass}
-          className={`w-full py-2.5 text-xs font-bold rounded-xl border transition-colors text-center cursor-pointer flex items-center justify-center gap-1.5 shadow-sm active:scale-95 ${
-            isDark
-              ? 'bg-neutral-800/80 hover:bg-neutral-800 text-amber-300 border-neutral-700/80'
-              : 'bg-amber-50 hover:bg-amber-100 text-amber-900 border-amber-300'
-          }`}
-        >
-          <Sparkles className={`w-3.5 h-3.5 ${isDark ? 'text-amber-400' : 'text-amber-600'}`} />
-          <span>
-            Masuk Cepat Demo ({selectedRole === 'superadmin' ? 'admin / admin123' : 'kasir / kasir123'})
-          </span>
-        </button>
 
         {/* Back Link to Customer View */}
         <div className={`pt-2 border-t text-center ${isDark ? 'border-neutral-800' : 'border-neutral-200'}`}>

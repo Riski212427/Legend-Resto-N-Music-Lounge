@@ -16,17 +16,13 @@ import {
 import { printHtmlContent } from '../utils/printHelper';
 import { useTheme } from '../utils/theme';
 
-interface TableQRManagerProps {
-  onSelectTableForDemo?: (table: string) => void;
-}
-
 export const ALL_TABLES = [
   'Meja 01', 'Meja 02', 'Meja 03', 'Meja 04', 'Meja 05',
   'Meja 06', 'Meja 07', 'Meja 08', 'Meja 09', 'Meja 10',
   'Meja 11', 'Meja 12', 'Meja 13',
 ];
 
-export const TableQRManager: React.FC<TableQRManagerProps> = ({ onSelectTableForDemo }) => {
+export const TableQRManager: React.FC = () => {
   const { isDark } = useTheme();
   const [selectedTable, setSelectedTable] = useState<string>('semua');
   const [copiedTable, setCopiedTable] = useState<string | null>(null);
