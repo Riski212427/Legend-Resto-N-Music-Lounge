@@ -31,13 +31,11 @@ import {
   Crown,
   Sun,
   Moon,
-  QrCode,
   Mail,
   Lock
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { OrderStore, StoreOrder, OrderStatus } from '../data/orderStore';
-import { TableQRManager } from './TableQRManager';
 import { useTheme } from '../utils/theme';
 import { printHtmlContent } from '../utils/printHelper';
 import { RESTO_INFO, isQrisPayment } from '../data/restoInfo';
@@ -109,7 +107,7 @@ export const CashierPOS: React.FC<CashierPOSProps> = ({
 }) => {
   const { theme, isDark, toggleTheme } = useTheme();
   const [orders, setOrders] = useState<StoreOrder[]>(() => OrderStore.getOrders());
-  const [activeTab, setActiveTab] = useState<'antrean' | 'denah' | 'laporan' | 'qrcodes'>('antrean');
+  const [activeTab, setActiveTab] = useState<'antrean' | 'denah' | 'laporan'>('antrean');
   const [statusFilter, setStatusFilter] = useState<'semua' | OrderStatus | 'qris_pending'>('semua');
   const [searchQuery, setSearchQuery] = useState('');
   const [soundEnabled, setSoundEnabled] = useState(true);
@@ -1049,29 +1047,6 @@ export const CashierPOS: React.FC<CashierPOSProps> = ({
                 <span>Rekap Kasir</span>
               </span>
             </button>
-
-            <button
-              onClick={() => setActiveTab('qrcodes')}
-              className={`relative px-4 py-2 text-xs font-bold rounded-xl transition-colors whitespace-nowrap flex items-center gap-1.5 cursor-pointer ${
-                activeTab === 'qrcodes'
-                  ? 'text-neutral-950'
-                  : isDark
-                  ? 'text-neutral-400 hover:text-neutral-200'
-                  : 'text-neutral-600 hover:text-neutral-900'
-              }`}
-            >
-              {activeTab === 'qrcodes' && (
-                <motion.div
-                  layoutId="activePosTab"
-                  transition={{ type: 'spring', damping: 26, stiffness: 360 }}
-                  className="absolute inset-0 bg-amber-500 rounded-xl shadow-md"
-                />
-              )}
-              <span className="relative z-10 flex items-center gap-1.5">
-                <QrCode className="w-3.5 h-3.5" />
-                <span>Cetak QR 13 Meja</span>
-              </span>
-            </button>
           </div>
 
           {/* Search Bar */}
@@ -1596,22 +1571,8 @@ export const CashierPOS: React.FC<CashierPOSProps> = ({
                 </p>
               </div>
 
-              {/* Legend & Quick QR Print Action */}
+              {/* Legend Status Meja */}
               <div className="flex flex-wrap items-center gap-3 text-xs">
-                <button
-                  type="button"
-                  onClick={() => setActiveTab('qrcodes')}
-                  className={`px-3 py-1.5 border rounded-xl font-bold flex items-center gap-1.5 transition-all active:scale-95 shadow-xs cursor-pointer ${
-                    isDark
-                      ? 'bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 border-amber-500/40'
-                      : 'bg-amber-100 hover:bg-amber-200 text-amber-900 border-amber-300'
-                  }`}
-                  title="Buka Pusat Cetak Standee QR 13 Meja"
-                >
-                  <QrCode className="w-3.5 h-3.5" />
-                  <span>Cetak QR 13 Meja</span>
-                </button>
-                <div className={`h-4 w-px hidden sm:block ${isDark ? 'bg-neutral-800' : 'bg-neutral-300'}`} />
                 <span className={`flex items-center gap-1.5 ${isDark ? 'text-neutral-400' : 'text-neutral-600'}`}>
                   <span className="w-2.5 h-2.5 rounded-full bg-emerald-500" />
                   Kosong
@@ -1649,25 +1610,11 @@ export const CashierPOS: React.FC<CashierPOSProps> = ({
                       <span className={`text-sm font-black font-mono ${isDark ? 'text-neutral-100' : 'text-neutral-900'}`}>
                         {tbl}
                       </span>
-                      <div className="flex items-center gap-1.5">
-                        <button
-                          type="button"
-                          onClick={() => setActiveTab('qrcodes')}
-                          className={`p-1 rounded-lg transition-colors cursor-pointer ${
-                            isDark
-                              ? 'text-neutral-400 hover:text-amber-300 hover:bg-neutral-800'
-                              : 'text-neutral-500 hover:text-amber-700 hover:bg-neutral-200'
-                          }`}
-                          title={`Lihat & Cetak QR Code ${tbl}`}
-                        >
-                          <QrCode className="w-3.5 h-3.5" />
-                        </button>
-                        <span
-                          className={`w-2.5 h-2.5 rounded-full ${
-                            isOccupied ? 'bg-amber-500 animate-ping' : 'bg-emerald-500'
-                          }`}
-                        />
-                      </div>
+                      <span
+                        className={`w-2.5 h-2.5 rounded-full mt-1 ${
+                          isOccupied ? 'bg-amber-500 animate-ping' : 'bg-emerald-500'
+                        }`}
+                      />
                     </div>
 
                     <div>
@@ -2002,11 +1949,6 @@ export const CashierPOS: React.FC<CashierPOSProps> = ({
               </div>
             </div>
           </div>
-        )}
-
-        {/* Tab 4: Pusat Cetak QR Code 13 Meja */}
-        {activeTab === 'qrcodes' && (
-          <TableQRManager />
         )}
       </div>
 
