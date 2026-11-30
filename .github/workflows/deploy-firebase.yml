@@ -38,7 +38,7 @@ jobs:
 
       - name: Install dependencies
         if: steps.check_secrets.outputs.ready == 'true'
-        run: npm install --no-audit --no-fund
+        run: npm install --legacy-peer-deps --no-audit --no-fund
 
       - name: Build Production Bundle for Live Firebase Project
         if: steps.check_secrets.outputs.ready == 'true'
