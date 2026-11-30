@@ -1,3 +1,15 @@
+import {
+  collection,
+  deleteDoc,
+  doc,
+  getDocs,
+  onSnapshot,
+  serverTimestamp,
+  setDoc,
+  writeBatch,
+} from 'firebase/firestore';
+import { auth, db, handleFirestoreError, OperationType } from '../firebase';
+
 export interface MenuItem {
   id: string;
   name: string;
@@ -659,6 +671,49 @@ export const LEGEND_MENU: MenuItem[] = [
 ];
 
 const MENU_STORAGE_KEY = 'legend_custom_menu_catalog';
+const MENU_COLLECTION = 'menu_items';
+
+function sanitizeMenuPayload(item: MenuItem, uid: string) {
+  const safeId = item.id.replace(/[^a-zA-Z0-9_-]/g, '-').slice(0, 128);
+  const payload: Record<string, unknown> = {
+    id: safeId,
+    name: item.name.trim().slice(0, 120),
+    category: item.category,
+    price: Math.max(0, Math.min(50000000, Number(item.price) || 0)),
+    description: (item.description || '').trim().slice(0, 500),
+    updatedAt: serverTimestamp(),
+    updatedBy: uid.slice(0, 128),
+  };
+
+  if (item.subCategory && item.subCategory.trim()) {
+    payload.subCategory = item.subCategory.trim().slice(0, 80);
+  }
+  if (item.image && item.image.trim()) {
+    payload.image = item.image.trim().slice(0, 600);
+  }
+  if (typeof item.isPopular === 'boolean') {
+    payload.isPopular = item.isPopular;
+  }
+  if (Array.isArray(item.options) && item.options.length > 0) {
+    payload.options = item.options
+      .filter((opt): opt is string => typeof opt === 'string' && opt.trim().length > 0)
+      .slice(0, 10);
+  }
+
+  return { safeId, payload };
+}
+
+function sortMenuList(items: MenuItem[]): MenuItem[] {
+  const defaultIndexMap = new Map(LEGEND_MENU.map((m, idx) => [m.id, idx]));
+  return [...items].sort((a, b) => {
+    const idxA = defaultIndexMap.get(a.id);
+    const idxB = defaultIndexMap.get(b.id);
+    if (idxA !== undefined && idxB !== undefined) return idxA - idxB;
+    if (idxA === undefined && idxB !== undefined) return -1;
+    if (idxA !== undefined && idxB === undefined) return 1;
+    return a.name.localeCompare(b.name);
+  });
+}
 
 export const MenuStore = {
   getMenu(): MenuItem[] {
@@ -687,31 +742,143 @@ export const MenuStore = {
     }
   },
 
-  addItem(item: Omit<MenuItem, 'id'> & { id?: string }): MenuItem {
-    const list = this.getMenu();
+  subscribe(callback: (items: MenuItem[]) => void): () => void {
+    const unsubFirestore = onSnapshot(
+      collection(db, MENU_COLLECTION),
+      (snapshot) => {
+        if (snapshot.empty) {
+          callback(this.getMenu());
+          return;
+        }
+        const items: MenuItem[] = snapshot.docs.map((d) => {
+          const data = d.data();
+          return {
+            id: String(data.id || d.id),
+            name: String(data.name || ''),
+            category: (data.category || 'main_course') as MenuItem['category'],
+            subCategory: typeof data.subCategory === 'string' ? data.subCategory : undefined,
+            price: Number(data.price) || 0,
+            description: String(data.description || ''),
+            image: typeof data.image === 'string' ? data.image : undefined,
+            isPopular: typeof data.isPopular === 'boolean' ? data.isPopular : undefined,
+            options: Array.isArray(data.options)
+              ? data.options.filter((x): x is string => typeof x === 'string')
+              : undefined,
+          };
+        });
+        const sorted = sortMenuList(items);
+        this.saveMenu(sorted);
+        callback(sorted);
+      },
+      (error) => {
+        handleFirestoreError(error, OperationType.LIST, MENU_COLLECTION);
+      }
+    );
+
+    const handleLocalEvent = (e: Event) => {
+      const custom = e as CustomEvent<MenuItem[]>;
+      if (Array.isArray(custom.detail)) {
+        callback(custom.detail);
+      }
+    };
+    window.addEventListener('legend_menu_catalog_changed', handleLocalEvent);
+
+    return () => {
+      unsubFirestore();
+      window.removeEventListener('legend_menu_catalog_changed', handleLocalEvent);
+    };
+  },
+
+  async seedDefaultMenuIfEmpty(): Promise<boolean> {
+    const user = auth.currentUser;
+    if (!user) return false;
+    try {
+      const existingSnap = await getDocs(collection(db, MENU_COLLECTION));
+      if (!existingSnap.empty) return false;
+
+      const batch = writeBatch(db);
+      for (const item of LEGEND_MENU) {
+        const { safeId, payload } = sanitizeMenuPayload(item, user.uid);
+        batch.set(doc(db, MENU_COLLECTION, safeId), payload);
+      }
+      await batch.commit();
+      this.saveMenu(LEGEND_MENU);
+      return true;
+    } catch (error) {
+      handleFirestoreError(error, OperationType.WRITE, MENU_COLLECTION);
+    }
+  },
+
+  async addItem(item: Omit<MenuItem, 'id'> & { id?: string }): Promise<MenuItem> {
+    const rawId = item.id || `menu-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
     const newItem: MenuItem = {
       ...item,
-      id: item.id || `menu-custom-${Date.now()}`,
+      id: rawId.replace(/[^a-zA-Z0-9_-]/g, '-'),
     };
-    const updated = [newItem, ...list];
+    const updated = [newItem, ...this.getMenu()];
     this.saveMenu(updated);
+
+    const user = auth.currentUser;
+    if (user) {
+      const { safeId, payload } = sanitizeMenuPayload(newItem, user.uid);
+      try {
+        await setDoc(doc(db, MENU_COLLECTION, safeId), payload);
+      } catch (error) {
+        handleFirestoreError(error, OperationType.CREATE, `${MENU_COLLECTION}/${safeId}`);
+      }
+    }
+
     return newItem;
   },
 
-  updateItem(updatedItem: MenuItem) {
+  async updateItem(updatedItem: MenuItem): Promise<void> {
     const list = this.getMenu();
     const updated = list.map((m) => (m.id === updatedItem.id ? updatedItem : m));
     this.saveMenu(updated);
+
+    const user = auth.currentUser;
+    if (user) {
+      const { safeId, payload } = sanitizeMenuPayload(updatedItem, user.uid);
+      try {
+        await setDoc(doc(db, MENU_COLLECTION, safeId), payload);
+      } catch (error) {
+        handleFirestoreError(error, OperationType.UPDATE, `${MENU_COLLECTION}/${safeId}`);
+      }
+    }
   },
 
-  deleteItem(id: string) {
+  async deleteItem(id: string): Promise<void> {
     const list = this.getMenu();
     const updated = list.filter((m) => m.id !== id);
     this.saveMenu(updated);
+
+    const user = auth.currentUser;
+    if (user) {
+      const safeId = id.replace(/[^a-zA-Z0-9_-]/g, '-');
+      try {
+        await deleteDoc(doc(db, MENU_COLLECTION, safeId));
+      } catch (error) {
+        handleFirestoreError(error, OperationType.DELETE, `${MENU_COLLECTION}/${safeId}`);
+      }
+    }
   },
 
-  resetToDefault() {
+  async resetToDefault(): Promise<void> {
+    const user = auth.currentUser;
     this.saveMenu(LEGEND_MENU);
-  }
+    if (user) {
+      try {
+        const batch = writeBatch(db);
+        for (const item of LEGEND_MENU) {
+          const { safeId, payload } = sanitizeMenuPayload(item, user.uid);
+          batch.set(doc(db, MENU_COLLECTION, safeId), payload);
+        }
+        await batch.commit();
+      } catch (error) {
+        handleFirestoreError(error, OperationType.WRITE, MENU_COLLECTION);
+      }
+    }
+  },
 };
+
 

@@ -1,0 +1,336 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Connectivity health-check document (read-only single doc)
+    match /test/connection {
+      allow get: if true;
+      allow list, write: if false;
+    }
+
+    // ==================== PRIMITIVE HELPERS ====================
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email is string && request.auth.token.email_verified == true;
+    }
+
+    function authEmailKey() {
+      return request.auth.token.email.lower().replace('[^a-z0-9_-]', '_');
+    }
+
+    function isBootstrapAdmin() {
+      return isVerifiedUser()
+        && (
+          request.auth.token.email.lower() == 'legendrestonmusiclounge@gmail.com' ||
+          request.auth.token.email.lower() == 'riskiromdoni24@gmail.com'
+        );
+    }
+
+    function hasUidStaffRole(expectedRole) {
+      return isSignedIn()
+        && exists(/databases/$(database)/documents/staff_roles/$(request.auth.uid))
+        && get(/databases/$(database)/documents/staff_roles/$(request.auth.uid)).data.role == expectedRole;
+    }
+
+    function hasEmailStaffRole(expectedRole) {
+      return isVerifiedUser()
+        && exists(/databases/$(database)/documents/staff_roles/$(authEmailKey()))
+        && get(/databases/$(database)/documents/staff_roles/$(authEmailKey())).data.role == expectedRole;
+    }
+
+    function hasStaffRole(expectedRole) {
+      return hasUidStaffRole(expectedRole) || hasEmailStaffRole(expectedRole);
+    }
+
+    function isSuperAdmin() {
+      return isBootstrapAdmin() || hasStaffRole('superadmin');
+    }
+
+    function isCashier() {
+      return hasStaffRole('cashier');
+    }
+
+    function isStaff() {
+      return isSuperAdmin() || isCashier();
+    }
+
+    // ==================== ENTITY VALIDATION HELPERS ====================
+    function isValidMenuItem(data) {
+      return data.keys().hasAll(['id', 'name', 'category', 'price', 'description', 'updatedAt', 'updatedBy'])
+        && data.keys().hasOnly(['id', 'name', 'category', 'subCategory', 'price', 'description', 'image', 'isPopular', 'options', 'updatedAt', 'updatedBy'])
+        && isValidId(data.id)
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 120
+        && data.category in ['main_course', 'classic', 'snack', 'indomie', 'sambal_side', 'dessert', 'beverages']
+        && data.price is number && data.price >= 0 && data.price <= 50000000
+        && data.description is string && data.description.size() <= 500
+        && (!('subCategory' in data) || (data.subCategory is string && data.subCategory.size() <= 80))
+        && (!('image' in data) || (data.image is string && data.image.size() <= 600))
+        && (!('isPopular' in data) || data.isPopular is bool)
+        && (!('options' in data) || (data.options is list && data.options.size() <= 10 && (data.options.size() == 0 || data.options[0] is string)))
+        && data.updatedAt is timestamp
+        && data.updatedBy is string && data.updatedBy.size() >= 1 && data.updatedBy.size() <= 128;
+    }
+
+    function isValidStoreConfig(data) {
+      return data.keys().hasAll(['soldOutItemIds', 'updatedAt', 'updatedBy'])
+        && data.keys().hasOnly(['soldOutItemIds', 'customQrisImage', 'updatedAt', 'updatedBy'])
+        && data.soldOutItemIds is list
+        && data.soldOutItemIds.size() <= 200
+        && (data.soldOutItemIds.size() == 0 || data.soldOutItemIds[0] is string)
+        && (!('customQrisImage' in data) || data.customQrisImage == null || (data.customQrisImage is string && data.customQrisImage.size() <= 700000))
+        && data.updatedAt is timestamp
+        && data.updatedBy is string && data.updatedBy.size() >= 1 && data.updatedBy.size() <= 128;
+    }
+
+    function isValidRating(r) {
+      return r is map
+        && r.keys().hasAll(['stars', 'createdAt'])
+        && r.keys().hasOnly(['stars', 'feedback', 'aspects', 'createdAt'])
+        && r.stars is number && r.stars >= 1 && r.stars <= 5
+        && r.createdAt is number
+        && (!('feedback' in r) || (r.feedback is string && r.feedback.size() <= 500))
+        && (!('aspects' in r) || (r.aspects is list && r.aspects.size() <= 10 && (r.aspects.size() == 0 || r.aspects[0] is string)));
+    }
+
+    function isValidPublicTicket(data) {
+      return data.keys().hasAll(['id', 'orderNumber', 'tableNumber', 'items', 'total', 'time', 'timestamp', 'paymentMethod', 'isPaid', 'status', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'id', 'orderNumber', 'tableNumber', 'items', 'total', 'time', 'timestamp',
+          'paymentMethod', 'isPaid', 'status', 'notes', 'rating', 'tableTransferHistory',
+          'cancelReason', 'receiptEmailSent', 'receiptEmailSentAt', 'receiptWhatsappSent',
+          'receiptWhatsappSentAt', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && data.orderNumber is string && data.orderNumber.size() >= 2 && data.orderNumber.size() <= 40
+        && data.tableNumber is string && data.tableNumber.size() >= 5 && data.tableNumber.size() <= 20
+        && data.tableNumber.matches('^Meja (0[1-9]|1[0-3])$')
+        && data.items is list && data.items.size() >= 1 && data.items.size() <= 50 && data.items[0] is map
+        && data.total is number && data.total >= 0 && data.total <= 500000000
+        && data.time is string && data.time.size() <= 30
+        && data.timestamp is number && data.timestamp > 0
+        && data.paymentMethod is string && data.paymentMethod.size() >= 2 && data.paymentMethod.size() <= 60
+        && data.isPaid is bool
+        && data.status in ['menunggu', 'dimasak', 'siap', 'lunas', 'batal']
+        && (!('notes' in data) || (data.notes is string && data.notes.size() <= 300))
+        && (!('rating' in data) || isValidRating(data.rating))
+        && (!('tableTransferHistory' in data) || (data.tableTransferHistory is list && data.tableTransferHistory.size() <= 20 && (data.tableTransferHistory.size() == 0 || data.tableTransferHistory[0] is map)))
+        && (!('cancelReason' in data) || (data.cancelReason is string && data.cancelReason.size() <= 200))
+        && (!('receiptEmailSent' in data) || data.receiptEmailSent is bool)
+        && (!('receiptEmailSentAt' in data) || (data.receiptEmailSentAt is string && data.receiptEmailSentAt.size() <= 40))
+        && (!('receiptWhatsappSent' in data) || data.receiptWhatsappSent is bool)
+        && (!('receiptWhatsappSentAt' in data) || (data.receiptWhatsappSentAt is string && data.receiptWhatsappSentAt.size() <= 40))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidOrderContact(data) {
+      return data.keys().hasAll(['orderId', 'customerName', 'createdAt'])
+        && data.keys().hasOnly(['orderId', 'customerName', 'customerEmail', 'customerWhatsapp', 'createdAt'])
+        && isValidId(data.orderId)
+        && data.customerName is string && data.customerName.size() >= 1 && data.customerName.size() <= 100
+        && (!('customerEmail' in data) || (data.customerEmail is string && data.customerEmail.size() <= 150))
+        && (!('customerWhatsapp' in data) || (data.customerWhatsapp is string && data.customerWhatsapp.size() <= 30))
+        && data.createdAt is timestamp;
+    }
+
+    function isValidStaffRole(data) {
+      return data.keys().hasAll(['email', 'role', 'displayName', 'addedBy', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'username', 'authType', 'email', 'role', 'displayName', 'addedBy', 'createdAt', 'updatedAt'])
+        && (!('uid' in data) || isValidId(data.uid))
+        && (!('username' in data) || (data.username is string && data.username.size() >= 1 && data.username.size() <= 60))
+        && (!('authType' in data) || data.authType in ['password', 'google'])
+        && data.email is string && data.email.size() >= 5 && data.email.size() <= 150
+        && data.role in ['cashier', 'superadmin']
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80
+        && data.addedBy is string && data.addedBy.size() >= 1 && data.addedBy.size() <= 128
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidIntegrationSettings(data) {
+      return data.keys().hasAll(['updatedAt', 'updatedBy'])
+        && data.keys().hasOnly([
+          'receiptScriptUrl', 'waPhoneNumberId', 'waAccessToken',
+          'waTemplateName', 'waLanguageCode', 'waBackendRelayUrl',
+          'updatedAt', 'updatedBy'
+        ])
+        && (!('receiptScriptUrl' in data) || (data.receiptScriptUrl is string && data.receiptScriptUrl.size() <= 400))
+        && (!('waPhoneNumberId' in data) || (data.waPhoneNumberId is string && data.waPhoneNumberId.size() <= 80))
+        && (!('waAccessToken' in data) || (data.waAccessToken is string && data.waAccessToken.size() <= 600))
+        && (!('waTemplateName' in data) || (data.waTemplateName is string && data.waTemplateName.size() <= 80))
+        && (!('waLanguageCode' in data) || (data.waLanguageCode is string && data.waLanguageCode.size() <= 20))
+        && (!('waBackendRelayUrl' in data) || (data.waBackendRelayUrl is string && data.waBackendRelayUrl.size() <= 400))
+        && data.updatedAt is timestamp
+        && data.updatedBy is string && data.updatedBy.size() >= 1 && data.updatedBy.size() <= 128;
+    }
+
+    // ==================== COLLECTION RULES ====================
+
+    // 1. Menu Catalog (Public read, Super Admin CRUD)
+    match /menu_items/{itemId} {
+      allow get, list: if true;
+      allow create: if isSuperAdmin()
+        && isValidId(itemId)
+        && isValidMenuItem(incoming())
+        && incoming().id == itemId
+        && incoming().updatedAt == request.time
+        && incoming().updatedBy == request.auth.uid;
+      allow update: if isSuperAdmin()
+        && isValidId(itemId)
+        && isValidMenuItem(incoming())
+        && incoming().id == existing().id
+        && incoming().updatedAt == request.time
+        && incoming().updatedBy == request.auth.uid;
+      allow delete: if isSuperAdmin() && isValidId(itemId);
+    }
+
+    // 2. Storefront Public Config (Sold out menu IDs & store QRIS image)
+    match /store_config/{configId} {
+      allow get: if isValidId(configId);
+      allow list: if false;
+      allow create: if isSuperAdmin()
+        && isValidId(configId)
+        && configId == 'public'
+        && isValidStoreConfig(incoming())
+        && incoming().updatedAt == request.time
+        && incoming().updatedBy == request.auth.uid;
+      allow update: if isValidId(configId)
+        && configId == 'public'
+        && isValidStoreConfig(incoming())
+        && incoming().updatedAt == request.time
+        && incoming().updatedBy == request.auth.uid
+        && (
+          isSuperAdmin() ||
+          (isCashier() && incoming().diff(existing()).affectedKeys().hasOnly(['soldOutItemIds', 'updatedAt', 'updatedBy']))
+        );
+      allow delete: if isSuperAdmin() && isValidId(configId);
+    }
+
+    // 3. Public Order Tickets (No PII; single-doc get by orderId for customer tracker, list only for Staff)
+    match /public_tickets/{orderId} {
+      allow get: if isValidId(orderId);
+      allow list: if isStaff();
+      allow create: if isValidId(orderId)
+        && isValidPublicTicket(incoming())
+        && incoming().id == orderId
+        && incoming().status == 'menunggu'
+        && incoming().isPaid == false
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(orderId)
+        && isValidPublicTicket(incoming())
+        && incoming().id == existing().id
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          // Tier 1: Super Admin full control
+          isSuperAdmin() ||
+          // Tier 2a: Cashier order workflow & payment updates (locked once terminal lunas/batal)
+          (
+            isCashier()
+            && existing().status != 'batal'
+            && existing().status != 'lunas'
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'isPaid', 'paymentMethod', 'cancelReason', 'updatedAt'])
+          ) ||
+          // Tier 2b: Cashier table transfer (locked once terminal lunas/batal)
+          (
+            isCashier()
+            && existing().status != 'batal'
+            && existing().status != 'lunas'
+            && incoming().diff(existing()).affectedKeys().hasOnly(['tableNumber', 'tableTransferHistory', 'updatedAt'])
+          ) ||
+          // Tier 2c: Cashier receipt sent flags (allowed after lunas)
+          (
+            isCashier()
+            && existing().status != 'batal'
+            && incoming().diff(existing()).affectedKeys().hasOnly(['receiptEmailSent', 'receiptEmailSentAt', 'receiptWhatsappSent', 'receiptWhatsappSentAt', 'updatedAt'])
+          ) ||
+          // Tier 3: Customer rating submission (only once after order is lunas)
+          (
+            existing().status == 'lunas'
+            && !('rating' in existing())
+            && incoming().diff(existing()).affectedKeys().hasOnly(['rating', 'updatedAt'])
+            && 'rating' in incoming()
+          )
+        );
+      allow delete: if isStaff() && isValidId(orderId);
+    }
+
+    // 4. Isolated Customer PII (Created atomically with public_tickets; readable ONLY by Staff)
+    match /order_contacts/{orderId} {
+      allow get: if isStaff() && isValidId(orderId);
+      allow list: if isStaff();
+      allow create: if isValidId(orderId)
+        && isValidOrderContact(incoming())
+        && incoming().orderId == orderId
+        && incoming().createdAt == request.time
+        && existsAfter(/databases/$(database)/documents/public_tickets/$(orderId));
+      allow update: if isSuperAdmin()
+        && isValidId(orderId)
+        && isValidOrderContact(incoming())
+        && incoming().orderId == existing().orderId
+        && incoming().createdAt == existing().createdAt;
+      allow delete: if isStaff() && isValidId(orderId);
+    }
+
+    // 5. Staff Role Registry (Username/Password UID or Email Google authorization managed by Super Admin)
+    match /staff_roles/{roleId} {
+      allow get: if isValidId(roleId)
+        && (
+          isSuperAdmin() ||
+          (isSignedIn() && request.auth.uid == roleId) ||
+          (isVerifiedUser() && authEmailKey() == roleId)
+        );
+      allow list: if isSuperAdmin();
+      allow create: if isSuperAdmin()
+        && isValidId(roleId)
+        && isValidStaffRole(incoming())
+        && (!('uid' in incoming()) || incoming().uid == roleId)
+        && incoming().addedBy == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isSuperAdmin()
+        && isValidId(roleId)
+        && isValidStaffRole(incoming())
+        && (!('uid' in incoming()) || incoming().uid == roleId)
+        && incoming().email == existing().email
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time;
+      allow delete: if isSuperAdmin() && isValidId(roleId);
+    }
+
+    // 6. Receipt Integration Settings (Secrets isolated to verified Staff)
+    match /integration_settings/{settingId} {
+      allow get: if isStaff() && isValidId(settingId);
+      allow list: if false;
+      allow create, update: if isSuperAdmin()
+        && isValidId(settingId)
+        && settingId == 'receipts'
+        && isValidIntegrationSettings(incoming())
+        && incoming().updatedAt == request.time
+        && incoming().updatedBy == request.auth.uid;
+      allow delete: if isSuperAdmin() && isValidId(settingId);
+    }
+  }
+}

@@ -10,11 +10,11 @@ import {
   Smartphone,
   Sparkles,
   QrCode,
-  Music,
   Scissors
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { printHtmlContent } from '../utils/printHelper';
+import { BrandLogo } from './BrandLogo';
 
 interface Print13QRModalProps {
   isOpen: boolean;
@@ -253,20 +253,8 @@ export const Print13QRModal: React.FC<Print13QRModalProps> = ({
                   </div>
 
                   {/* Resto Branding Header */}
-                  <div className="space-y-0.5 pt-1 pb-2 w-full border-b border-amber-500/20">
-                    <div className="flex items-center justify-center gap-1.5">
-                      <Music className={`w-3.5 h-3.5 ${printTheme === 'lounge' ? 'text-amber-400' : 'text-neutral-900'}`} />
-                      <span className={`text-xs font-black tracking-widest uppercase font-serif ${
-                        printTheme === 'lounge' ? 'text-amber-300' : 'text-neutral-900'
-                      }`}>
-                        LEGEND RESTO
-                      </span>
-                    </div>
-                    <p className={`text-[9px] tracking-widest uppercase font-bold ${
-                      printTheme === 'lounge' ? 'text-amber-400/80' : 'text-neutral-600'
-                    }`}>
-                      'N MUSIC LOUNGE
-                    </p>
+                  <div className="pt-1 pb-2.5 w-full border-b border-amber-500/20 flex justify-center">
+                    <BrandLogo size="sm" />
                   </div>
 
                   {/* Table Badge */}

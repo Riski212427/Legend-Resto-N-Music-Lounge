@@ -16,6 +16,7 @@ import {
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { isValidWhatsappNumber, normalizeWhatsappNumber } from '../utils/whatsappReceipt';
+import { BrandLogo } from './BrandLogo';
 
 const DEFAULT_TABLES = [
   'Meja 01', 'Meja 02', 'Meja 03', 'Meja 04', 'Meja 05',
@@ -118,6 +119,11 @@ export const CustomerProfileModal: React.FC<CustomerProfileModalProps> = ({
               : 'bg-white border-amber-500/50 text-neutral-900 shadow-2xl'
           }`}
         >
+          {/* Official Brand Logo */}
+          <div className="flex justify-center pb-1">
+            <BrandLogo size="sm" />
+          </div>
+
           {/* Header Badge */}
           <div className="flex items-center gap-3">
             <div className="w-12 h-12 rounded-2xl bg-gradient-to-br from-amber-400 to-amber-600 text-neutral-950 flex items-center justify-center font-bold shadow-md shadow-amber-500/20 shrink-0">

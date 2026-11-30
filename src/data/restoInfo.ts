@@ -1,3 +1,5 @@
+export const RESTO_LOGO_URL = `${import.meta.env.BASE_URL}assets/legend-logo.png`;
+
 export const RESTO_INFO = {
   name: "LEGEND RESTO 'N MUSIC LOUNGE",
   shortName: 'LEGEND RESTO & LOUNGE',

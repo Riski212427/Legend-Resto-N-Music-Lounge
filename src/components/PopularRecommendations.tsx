@@ -14,6 +14,7 @@ import { useTheme } from '../utils/theme';
 
 interface PopularRecommendationsProps {
   allOrders: StoreOrder[];
+  menuCatalog?: MenuItem[];
   cart: CartItem[];
   onAddToCart: (item: MenuItem) => void;
   formatRupiah: (val: number) => string;
@@ -23,6 +24,7 @@ type RecommendationTab = 'terlaris' | 'main_course' | 'beverages' | 'snack';
 
 export const PopularRecommendations: React.FC<PopularRecommendationsProps> = ({
   allOrders,
+  menuCatalog,
   cart,
   onAddToCart,
   formatRupiah,
@@ -52,7 +54,8 @@ export const PopularRecommendations: React.FC<PopularRecommendationsProps> = ({
 
   // Generate enriched recommended items
   const recommendations = useMemo(() => {
-    const enriched = LEGEND_MENU.map((menu) => {
+    const sourceCatalog = menuCatalog && menuCatalog.length > 0 ? menuCatalog : LEGEND_MENU;
+    const enriched = sourceCatalog.map((menu) => {
       const orderCount = Math.max(
         orderStats.get(menu.id) || 0,
         orderStats.get(menu.name.toLowerCase().trim()) || 0

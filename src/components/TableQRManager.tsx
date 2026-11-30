@@ -9,12 +9,12 @@ import {
   Smartphone,
   Sparkles,
   QrCode,
-  Music,
   Grid,
   FileCheck
 } from 'lucide-react';
 import { printHtmlContent } from '../utils/printHelper';
 import { useTheme } from '../utils/theme';
+import { BrandLogo } from './BrandLogo';
 
 export const ALL_TABLES = [
   'Meja 01', 'Meja 02', 'Meja 03', 'Meja 04', 'Meja 05',
@@ -242,20 +242,8 @@ export const TableQRManager: React.FC = () => {
               }`} />
 
               {/* Card Header Resto Branding */}
-              <div className="space-y-1 pt-1 pb-3 w-full border-b border-amber-500/20">
-                <div className="flex items-center justify-center gap-1.5">
-                  <Music className={`w-4 h-4 ${printTheme === 'lounge' ? 'text-amber-400' : 'text-neutral-900'}`} />
-                  <span className={`text-xs font-black tracking-widest uppercase font-serif ${
-                    printTheme === 'lounge' ? 'text-amber-300' : 'text-neutral-900'
-                  }`}>
-                    LEGEND RESTO
-                  </span>
-                </div>
-                <p className={`text-[9px] tracking-widest uppercase font-semibold ${
-                  printTheme === 'lounge' ? 'text-amber-400/80' : 'text-neutral-600'
-                }`}>
-                  'N MUSIC LOUNGE
-                </p>
+              <div className="pt-1 pb-3 w-full border-b border-amber-500/20 flex justify-center">
+                <BrandLogo size="sm" />
               </div>
 
               {/* Table Name Badge */}

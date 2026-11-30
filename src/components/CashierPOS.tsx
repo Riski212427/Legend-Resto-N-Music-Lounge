@@ -38,12 +38,16 @@ import { OrderStore, StoreOrder, OrderStatus } from '../data/orderStore';
 import { useTheme } from '../utils/theme';
 import { printHtmlContent } from '../utils/printHelper';
 import { RESTO_INFO, isQrisPayment } from '../data/restoInfo';
+import { BrandLogo } from './BrandLogo';
 import { sendReceiptViaAppsScript } from '../utils/emailReceipt';
 import {
   sendReceiptViaWhatsappCloud,
   formatWhatsappDisplay,
   buildWhatsappClickToChatUrl,
+  saveWhatsappCloudConfig,
 } from '../utils/whatsappReceipt';
+import { saveReceiptScriptUrl } from '../utils/emailReceipt';
+import { subscribeIntegrationSettings } from '../utils/storeConfigSync';
 
 interface CashierPOSProps {
   onBackToCustomer: () => void;
@@ -241,34 +245,34 @@ export const CashierPOS: React.FC<CashierPOSProps> = ({
     return () => clearInterval(interval);
   }, []);
 
-  // Real-time order store monitoring: listen to onNewOrder and general subscribe
+  // Real-time Firestore order monitoring + integration settings sync
   useEffect(() => {
-    // Mark existing orders so initial mount doesn't re-trigger bell
     const currentOrders = OrderStore.getOrders();
     currentOrders.forEach((o) => {
       knownOrderIdsRef.current.add(o.id);
     });
 
-    // 1. Direct new order event listener
-    const unsubNewOrder = OrderStore.onNewOrder((newOrder) => {
-      triggerNewOrderNotification(newOrder);
-      setOrders(OrderStore.getOrders());
-    });
+    const unsubStaffOrders = OrderStore.subscribeStaffOrders(
+      (updatedOrders) => {
+        setOrders(updatedOrders);
+      },
+      (newOrder) => {
+        triggerNewOrderNotification(newOrder);
+      }
+    );
 
-    // 2. Storage & broadcast channel sync listener (catches orders from other tabs/devices)
-    const unsubSync = OrderStore.subscribe((updatedOrders) => {
-      // Detect newly arrived orders with status 'menunggu'
-      updatedOrders.forEach((o) => {
-        if (!knownOrderIdsRef.current.has(o.id) && o.status === 'menunggu') {
-          triggerNewOrderNotification(o);
-        }
-      });
-      setOrders(updatedOrders);
+    const unsubIntegration = subscribeIntegrationSettings((settings) => {
+      if (settings.receiptScriptUrl) {
+        saveReceiptScriptUrl(settings.receiptScriptUrl);
+      }
+      if (settings.waConfig) {
+        saveWhatsappCloudConfig(settings.waConfig);
+      }
     });
 
     return () => {
-      unsubNewOrder();
-      unsubSync();
+      unsubStaffOrders();
+      unsubIntegration();
       if (bannerTimerRef.current) clearTimeout(bannerTimerRef.current);
     };
   }, []);
@@ -482,6 +486,10 @@ export const CashierPOS: React.FC<CashierPOSProps> = ({
 
   const handleTogglePaid = (id: string) => {
     const target = orders.find((o) => o.id === id);
+    if (target && (target.status === 'lunas' || target.status === 'batal')) {
+      showPosToast('Status pembayaran pesanan yang sudah Lunas atau Batal terkunci.');
+      return;
+    }
     if (target && isQrisPayment(target.paymentMethod) && target.isPaid && target.status !== 'menunggu') {
       showPosToast('Pesanan QRIS yang sudah diproses dapur tidak dapat diubah kembali menjadi belum bayar.');
       return;
@@ -694,15 +702,7 @@ export const CashierPOS: React.FC<CashierPOSProps> = ({
 
           <div>
             <div className="flex items-center gap-2">
-              <span
-                className={`text-base sm:text-lg font-black tracking-wide font-serif uppercase ${
-                  isDark
-                    ? 'text-transparent bg-clip-text bg-gradient-to-r from-amber-200 via-amber-400 to-amber-200'
-                    : 'text-amber-800'
-                }`}
-              >
-                LEGEND RESTO
-              </span>
+              <BrandLogo size="sm" />
               <span
                 className={`px-2 py-0.5 border text-[10px] font-extrabold rounded-md uppercase tracking-wider ${
                   isDark

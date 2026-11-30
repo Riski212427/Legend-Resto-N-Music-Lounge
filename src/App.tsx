@@ -39,7 +39,7 @@ import {
 import { motion, AnimatePresence } from 'framer-motion';
 import { QRCodeSVG } from 'qrcode.react';
 
-import { LEGEND_MENU, CATEGORIES, MenuItem } from './data/legendMenu';
+import { CATEGORIES, MenuItem, MenuStore } from './data/legendMenu';
 import { RESTO_INFO, isQrisPayment } from './data/restoInfo';
 import { CameraQRScanner } from './components/CameraQRScanner';
 import { CashierPOS } from './components/CashierPOS';
@@ -48,10 +48,13 @@ import { StaffLoginScreen, StaffRole } from './components/StaffLoginScreen';
 import { PopularRecommendations } from './components/PopularRecommendations';
 import { CustomerProfileModal } from './components/CustomerProfileModal';
 import { CustomerReceiptModal } from './components/CustomerReceiptModal';
+import { BrandLogo } from './components/BrandLogo';
 import { OrderStore, StoreOrder } from './data/orderStore';
 import { useTheme } from './utils/theme';
 import { downloadStaticQrisPng } from './utils/qrisDownload';
 import { formatWhatsappDisplay } from './utils/whatsappReceipt';
+import { subscribeStoreConfig } from './utils/storeConfigSync';
+import { signOutStaff, subscribeToAuthRole } from './utils/firebaseAuth';
 
 export interface CartItem {
   cartId: string;
@@ -237,7 +240,17 @@ export default function App() {
     }
   });
 
+  // Live Menu Catalog synced from Firestore
+  const [menuCatalog, setMenuCatalog] = useState<MenuItem[]>(() => MenuStore.getMenu());
+
   useEffect(() => {
+    const unsubMenu = MenuStore.subscribe((items) => {
+      setMenuCatalog(items);
+    });
+    const unsubConfig = subscribeStoreConfig((cfg) => {
+      setSoldOutItems(cfg.soldOutItemIds);
+      setCustomQrisImage(cfg.customQrisImage);
+    });
     const handleStorageChange = (e: StorageEvent) => {
       if (e.key === 'legend_sold_out_items') {
         try {
@@ -257,6 +270,8 @@ export default function App() {
     window.addEventListener('storage', handleStorageChange);
     window.addEventListener('legend_qris_image_updated', handleQrisUpdated);
     return () => {
+      unsubMenu();
+      unsubConfig();
       window.removeEventListener('storage', handleStorageChange);
       window.removeEventListener('legend_qris_image_updated', handleQrisUpdated);
     };
@@ -360,32 +375,23 @@ export default function App() {
   };
 
   const [isCashierRoute, setIsCashierRoute] = useState<boolean>(() => checkIsCashierURL());
-  const [staffRole, setStaffRole] = useState<StaffRole | null>(() => {
-    if (typeof window !== 'undefined') {
-      const savedRole = sessionStorage.getItem('legend_staff_role') as StaffRole | null;
-      if (savedRole === 'cashier' || savedRole === 'superadmin') return savedRole;
-      if (sessionStorage.getItem('legend_cashier_authenticated') === 'true') return 'cashier';
-    }
-    return null;
-  });
+  const [staffRole, setStaffRole] = useState<StaffRole | null>(null);
+  const [authReady, setAuthReady] = useState<boolean>(false);
+
+  useEffect(() => {
+    const unsubAuth = subscribeToAuthRole(({ ready, role }) => {
+      setAuthReady(ready);
+      setStaffRole(role);
+    });
+    return () => unsubAuth();
+  }, []);
 
   const handleStaffLoginSuccess = (role: StaffRole) => {
-    try {
-      sessionStorage.setItem('legend_staff_role', role);
-      sessionStorage.setItem('legend_cashier_authenticated', 'true');
-    } catch {
-      // ignore
-    }
     setStaffRole(role);
   };
 
   const handleStaffLogout = () => {
-    try {
-      sessionStorage.removeItem('legend_staff_role');
-      sessionStorage.removeItem('legend_cashier_authenticated');
-    } catch {
-      // ignore
-    }
+    void signOutStaff();
     setStaffRole(null);
   };
 
@@ -412,25 +418,18 @@ export default function App() {
 
   // Open Staff & Super Admin Login portal with 1 click on logo
   const handleOpenStaffLogin = () => {
-    try {
-      sessionStorage.removeItem('legend_staff_role');
-      sessionStorage.removeItem('legend_cashier_authenticated');
-    } catch {
-      // ignore
-    }
-    setStaffRole(null);
     const url = new URL(window.location.href);
     url.searchParams.set('mode', 'kasir');
     window.history.pushState({}, '', url.toString());
     setIsCashierRoute(true);
   };
 
-  // Live order tracker for this table
+  // Live order tracker for this table (Firestore doc listeners for customer's own order IDs)
   const [allOrders, setAllOrders] = useState<StoreOrder[]>(() => OrderStore.getOrders());
   const [selectedActiveOrderDetails, setSelectedActiveOrderDetails] = useState<StoreOrder | null>(null);
 
   useEffect(() => {
-    const unsub = OrderStore.subscribe((orders) => {
+    const unsub = OrderStore.subscribeCustomerOrders((orders) => {
       setAllOrders(orders);
     });
     return () => unsub();
@@ -580,7 +579,7 @@ export default function App() {
 
   // Filtered menu
   const filteredMenu = useMemo(() => {
-    return LEGEND_MENU.filter((item) => {
+    return menuCatalog.filter((item) => {
       const matchCat = selectedCategory === 'semua' || item.category === selectedCategory;
       const q = searchQuery.toLowerCase().trim();
       const matchSearch =
@@ -590,7 +589,7 @@ export default function App() {
         (item.subCategory && item.subCategory.toLowerCase().includes(q));
       return matchCat && matchSearch;
     });
-  }, [selectedCategory, searchQuery]);
+  }, [menuCatalog, selectedCategory, searchQuery]);
 
   // Cart summary
   const totalItems = cart.reduce((acc, c) => acc + c.quantity, 0);
@@ -729,6 +728,21 @@ export default function App() {
 
   // Dedicated Cashier & Kitchen POS Routing
   if (isCashierRoute) {
+    if (!authReady) {
+      return (
+        <div
+          className={`min-h-screen flex items-center justify-center p-4 ${
+            isDark ? 'bg-neutral-950 text-neutral-300' : 'bg-neutral-100 text-neutral-700'
+          }`}
+        >
+          <div className="text-center space-y-2">
+            <div className="w-8 h-8 border-2 border-amber-500 border-t-transparent rounded-full animate-spin mx-auto" />
+            <p className="text-xs font-semibold">Memeriksa sesi akun staf...</p>
+          </div>
+        </div>
+      );
+    }
+
     if (!staffRole) {
       return (
         <StaffLoginScreen
@@ -777,18 +791,10 @@ export default function App() {
             <button
               type="button"
               onClick={handleOpenStaffLogin}
-              className="flex items-center gap-1.5 cursor-pointer select-none active:opacity-75 transition-opacity text-left bg-transparent border-none p-0 focus:outline-none"
+              className="flex items-center cursor-pointer select-none active:opacity-80 transition-opacity text-left bg-transparent border-none p-0 focus:outline-none"
               title="Klik untuk membuka Login Kasir / Super Admin"
             >
-              <span className="p-1 rounded bg-amber-500/20 text-amber-500">
-                <Music className="w-3.5 h-3.5" />
-              </span>
-              <h1 className="text-sm sm:text-base font-extrabold tracking-wide text-transparent bg-clip-text bg-gradient-to-r from-amber-400 via-amber-500 to-amber-400 uppercase font-serif">
-                LEGEND
-              </h1>
-              <span className="text-[10px] text-amber-500 font-medium tracking-widest uppercase">
-                RESTO & LOUNGE
-              </span>
+              <BrandLogo size="sm" />
             </button>
             {isTableLocked ? (
               <div
@@ -879,6 +885,7 @@ export default function App() {
         {/* Dynamic Popular & Most Ordered Recommendations below header */}
         <PopularRecommendations
           allOrders={allOrders}
+          menuCatalog={menuCatalog}
           cart={cart}
           onAddToCart={handleInitiateAdd}
           formatRupiah={formatRupiah}
@@ -1581,14 +1588,11 @@ export default function App() {
         </main>
 
         {/* Discrete Footer for Customers with Staff Portal Link */}
-        <footer className={`mx-4 mt-6 pt-6 pb-20 border-t text-center text-xs space-y-2 transition-colors ${
+        <footer className={`mx-4 mt-6 pt-6 pb-20 border-t text-center text-xs space-y-2.5 transition-colors ${
           isDark ? 'border-neutral-800 text-neutral-500' : 'border-neutral-200 text-neutral-500'
         }`}>
-          <div className="flex items-center justify-center gap-1.5 text-amber-500">
-            <Music className="w-3.5 h-3.5" />
-            <span className="font-bold tracking-widest uppercase text-[11px]">
-              Legend Resto 'N Music Lounge
-            </span>
+          <div className="flex justify-center">
+            <BrandLogo size="xs" />
           </div>
           <p className="text-[11px]">
             Sistem Pemesanan Meja Mandiri · Pengalaman Kuliner & Musik Live

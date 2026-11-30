@@ -1,5 +1,17 @@
+import {
+  collection,
+  doc,
+  limit,
+  onSnapshot,
+  orderBy,
+  query,
+  serverTimestamp,
+  updateDoc,
+  writeBatch,
+} from 'firebase/firestore';
 import { CartItem } from '../App';
 import { isQrisPayment } from './restoInfo';
+import { auth, db, handleFirestoreError, OperationType } from '../firebase';
 
 export type OrderStatus = 'menunggu' | 'dimasak' | 'siap' | 'lunas' | 'batal';
 
@@ -42,9 +54,27 @@ export interface StoreOrder {
 }
 
 const STORAGE_KEY = 'legend_resto_pos_orders';
+const MY_ORDER_IDS_KEY = 'legend_my_order_ids';
 const SYNC_CHANNEL_NAME = 'legend_resto_sync_channel';
+const PUBLIC_TICKETS_COLLECTION = 'public_tickets';
+const ORDER_CONTACTS_COLLECTION = 'order_contacts';
 
-// Helper to get channel if supported
+function sanitizeForFirestore<T>(val: T): T {
+  if (Array.isArray(val)) {
+    return val.map((item) => sanitizeForFirestore(item)) as unknown as T;
+  }
+  if (val && typeof val === 'object') {
+    const out: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(val as Record<string, unknown>)) {
+      if (v !== undefined) {
+        out[k] = sanitizeForFirestore(v);
+      }
+    }
+    return out as T;
+  }
+  return val;
+}
+
 function getBroadcastChannel(): BroadcastChannel | null {
   if (typeof window !== 'undefined' && 'BroadcastChannel' in window) {
     try {
@@ -56,14 +86,91 @@ function getBroadcastChannel(): BroadcastChannel | null {
   return null;
 }
 
+function getMyOrderIds(): string[] {
+  if (typeof window === 'undefined') return [];
+  try {
+    const raw = localStorage.getItem(MY_ORDER_IDS_KEY);
+    const parsed = raw ? JSON.parse(raw) : [];
+    return Array.isArray(parsed)
+      ? parsed.filter((id): id is string => typeof id === 'string')
+      : [];
+  } catch {
+    return [];
+  }
+}
+
+function rememberMyOrderId(id: string) {
+  if (typeof window === 'undefined') return;
+  try {
+    const prev = getMyOrderIds().filter((x) => x !== id);
+    const next = [id, ...prev].slice(0, 20);
+    localStorage.setItem(MY_ORDER_IDS_KEY, JSON.stringify(next));
+    window.dispatchEvent(new CustomEvent('legend_my_order_ids_changed', { detail: next }));
+  } catch {
+    // ignore
+  }
+}
+
+function mapDocToOrder(
+  id: string,
+  ticketData: Record<string, any>,
+  contactData?: Record<string, any> | null,
+  fallbackOrder?: StoreOrder
+): StoreOrder {
+  return {
+    id: String(ticketData.id || id),
+    orderNumber: String(ticketData.orderNumber || ''),
+    tableNumber: String(ticketData.tableNumber || ''),
+    customerName: String(
+      contactData?.customerName || fallbackOrder?.customerName || 'Tamu Meja'
+    ),
+    customerEmail:
+      typeof contactData?.customerEmail === 'string'
+        ? contactData.customerEmail
+        : fallbackOrder?.customerEmail,
+    customerWhatsapp:
+      typeof contactData?.customerWhatsapp === 'string'
+        ? contactData.customerWhatsapp
+        : fallbackOrder?.customerWhatsapp,
+    items: Array.isArray(ticketData.items) ? ticketData.items : [],
+    total: Number(ticketData.total) || 0,
+    time: String(ticketData.time || ''),
+    timestamp: Number(ticketData.timestamp) || Date.now(),
+    paymentMethod: String(ticketData.paymentMethod || ''),
+    isPaid: Boolean(ticketData.isPaid),
+    status: (ticketData.status || 'menunggu') as OrderStatus,
+    notes: typeof ticketData.notes === 'string' ? ticketData.notes : undefined,
+    rating: ticketData.rating && typeof ticketData.rating === 'object' ? ticketData.rating : undefined,
+    tableTransferHistory: Array.isArray(ticketData.tableTransferHistory)
+      ? ticketData.tableTransferHistory
+      : undefined,
+    cancelReason:
+      typeof ticketData.cancelReason === 'string' ? ticketData.cancelReason : undefined,
+    receiptEmailSent:
+      typeof ticketData.receiptEmailSent === 'boolean'
+        ? ticketData.receiptEmailSent
+        : undefined,
+    receiptEmailSentAt:
+      typeof ticketData.receiptEmailSentAt === 'string'
+        ? ticketData.receiptEmailSentAt
+        : undefined,
+    receiptWhatsappSent:
+      typeof ticketData.receiptWhatsappSent === 'boolean'
+        ? ticketData.receiptWhatsappSent
+        : undefined,
+    receiptWhatsappSentAt:
+      typeof ticketData.receiptWhatsappSentAt === 'string'
+        ? ticketData.receiptWhatsappSentAt
+        : undefined,
+  };
+}
+
 export const OrderStore = {
   getOrders(): StoreOrder[] {
     if (typeof window === 'undefined') return [];
     try {
       const data = localStorage.getItem(STORAGE_KEY);
-      if (!data) {
-        return [];
-      }
+      if (!data) return [];
       const parsed = JSON.parse(data);
       return Array.isArray(parsed) ? parsed : [];
     } catch (e) {
@@ -89,20 +196,65 @@ export const OrderStore = {
     }
   },
 
-  addOrder(order: Omit<StoreOrder, 'id' | 'timestamp' | 'status' | 'isPaid'> & Partial<StoreOrder>): StoreOrder {
+  addOrder(
+    order: Omit<StoreOrder, 'id' | 'timestamp' | 'status' | 'isPaid'> & Partial<StoreOrder>
+  ): StoreOrder {
     const orders = this.getOrders();
+    const safeId = (
+      order.id || `ord-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`
+    ).replace(/[^a-zA-Z0-9_-]/g, '-');
+
     const newOrder: StoreOrder = {
       ...order,
-      id: order.id || `ord-${Date.now()}`,
+      id: safeId,
       timestamp: order.timestamp || Date.now(),
-      status: order.status || 'menunggu',
-      isPaid: order.isPaid ?? false,
+      status: 'menunggu',
+      isPaid: false,
     };
 
+    rememberMyOrderId(safeId);
     const updated = [newOrder, ...orders];
     this.saveOrders(updated);
 
-    // Notify listeners specifically of this new order asynchronously
+    // Atomic batch write to Firestore: public_tickets + isolated PII order_contacts
+    const boundedItems = sanitizeForFirestore(newOrder.items).slice(0, 50);
+    const ticketPayload: Record<string, unknown> = {
+      id: safeId,
+      orderNumber: newOrder.orderNumber.slice(0, 40),
+      tableNumber: newOrder.tableNumber.slice(0, 20),
+      items: boundedItems,
+      total: Math.max(0, Math.min(500000000, Number(newOrder.total) || 0)),
+      time: newOrder.time.slice(0, 30),
+      timestamp: newOrder.timestamp,
+      paymentMethod: newOrder.paymentMethod.slice(0, 60),
+      isPaid: false,
+      status: 'menunggu',
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    };
+    if (newOrder.notes && newOrder.notes.trim()) {
+      ticketPayload.notes = newOrder.notes.trim().slice(0, 300);
+    }
+
+    const contactPayload: Record<string, unknown> = {
+      orderId: safeId,
+      customerName: (newOrder.customerName || 'Tamu Meja').trim().slice(0, 100),
+      createdAt: serverTimestamp(),
+    };
+    if (newOrder.customerEmail && newOrder.customerEmail.trim()) {
+      contactPayload.customerEmail = newOrder.customerEmail.trim().slice(0, 150);
+    }
+    if (newOrder.customerWhatsapp && newOrder.customerWhatsapp.trim()) {
+      contactPayload.customerWhatsapp = newOrder.customerWhatsapp.trim().slice(0, 30);
+    }
+
+    const batch = writeBatch(db);
+    batch.set(doc(db, PUBLIC_TICKETS_COLLECTION, safeId), ticketPayload);
+    batch.set(doc(db, ORDER_CONTACTS_COLLECTION, safeId), contactPayload);
+    batch.commit().catch((error) => {
+      handleFirestoreError(error, OperationType.WRITE, `${PUBLIC_TICKETS_COLLECTION}/${safeId}`);
+    });
+
     try {
       setTimeout(() => {
         window.dispatchEvent(new CustomEvent('legend_new_order_added', { detail: newOrder }));
@@ -136,18 +288,30 @@ export const OrderStore = {
     ) {
       return {
         ok: false,
-        reason: 'Pesanan QRIS belum dikonfirmasi terbayar! Verifikasi pembayaran QRIS terlebih dahulu sebelum dimasak.',
+        reason:
+          'Pesanan QRIS belum dikonfirmasi terbayar! Verifikasi pembayaran QRIS terlebih dahulu sebelum dimasak.',
       };
     }
 
+    const nextIsPaid = status === 'lunas' ? true : target?.isPaid ?? false;
     const updated = orders.map((o) => {
       if (o.id === id) {
-        const isPaid = status === 'lunas' ? true : o.isPaid;
-        return { ...o, status, isPaid };
+        return { ...o, status, isPaid: nextIsPaid };
       }
       return o;
     });
     this.saveOrders(updated);
+
+    if (auth.currentUser) {
+      updateDoc(doc(db, PUBLIC_TICKETS_COLLECTION, id), {
+        status,
+        isPaid: nextIsPaid,
+        updatedAt: serverTimestamp(),
+      }).catch((error) => {
+        handleFirestoreError(error, OperationType.UPDATE, `${PUBLIC_TICKETS_COLLECTION}/${id}`);
+      });
+    }
+
     return { ok: true };
   },
 
@@ -174,7 +338,7 @@ export const OrderStore = {
         updatedOrder = {
           ...o,
           tableNumber: toTable,
-          tableTransferHistory: [...history, record],
+          tableTransferHistory: [...history, record].slice(-20),
         };
         return updatedOrder;
       }
@@ -183,6 +347,23 @@ export const OrderStore = {
 
     if (updatedOrder) {
       this.saveOrders(updated);
+
+      if (auth.currentUser) {
+        updateDoc(doc(db, PUBLIC_TICKETS_COLLECTION, orderId), {
+          tableNumber: toTable,
+          tableTransferHistory: sanitizeForFirestore(
+            (updatedOrder as StoreOrder).tableTransferHistory || []
+          ),
+          updatedAt: serverTimestamp(),
+        }).catch((error) => {
+          handleFirestoreError(
+            error,
+            OperationType.UPDATE,
+            `${PUBLIC_TICKETS_COLLECTION}/${orderId}`
+          );
+        });
+      }
+
       try {
         setTimeout(() => {
           window.dispatchEvent(
@@ -215,13 +396,14 @@ export const OrderStore = {
 
   cancelOrder(id: string, reason: string): StoreOrder | null {
     const orders = this.getOrders();
+    const cleanReason = (reason || 'Dibatalkan oleh kasir / pelanggan').trim().slice(0, 200);
     let cancelledOrder: StoreOrder | null = null;
     const updated = orders.map((o) => {
       if (o.id === id) {
         cancelledOrder = {
           ...o,
           status: 'batal' as OrderStatus,
-          cancelReason: reason || 'Dibatalkan oleh kasir / pelanggan',
+          cancelReason: cleanReason,
         };
         return cancelledOrder;
       }
@@ -230,11 +412,26 @@ export const OrderStore = {
 
     if (cancelledOrder) {
       this.saveOrders(updated);
+
+      if (auth.currentUser) {
+        updateDoc(doc(db, PUBLIC_TICKETS_COLLECTION, id), {
+          status: 'batal',
+          cancelReason: cleanReason,
+          updatedAt: serverTimestamp(),
+        }).catch((error) => {
+          handleFirestoreError(
+            error,
+            OperationType.UPDATE,
+            `${PUBLIC_TICKETS_COLLECTION}/${id}`
+          );
+        });
+      }
+
       try {
         setTimeout(() => {
           window.dispatchEvent(
             new CustomEvent('legend_order_cancelled', {
-              detail: { order: cancelledOrder, reason },
+              detail: { order: cancelledOrder, reason: cleanReason },
             })
           );
         }, 0);
@@ -248,13 +445,24 @@ export const OrderStore = {
 
   togglePaid(id: string) {
     const orders = this.getOrders();
+    let nextPaid = false;
     const updated = orders.map((o) => {
       if (o.id === id) {
-        return { ...o, isPaid: !o.isPaid };
+        nextPaid = !o.isPaid;
+        return { ...o, isPaid: nextPaid };
       }
       return o;
     });
     this.saveOrders(updated);
+
+    if (auth.currentUser) {
+      updateDoc(doc(db, PUBLIC_TICKETS_COLLECTION, id), {
+        isPaid: nextPaid,
+        updatedAt: serverTimestamp(),
+      }).catch((error) => {
+        handleFirestoreError(error, OperationType.UPDATE, `${PUBLIC_TICKETS_COLLECTION}/${id}`);
+      });
+    }
   },
 
   setPaid(id: string, isPaid: boolean) {
@@ -266,6 +474,15 @@ export const OrderStore = {
       return o;
     });
     this.saveOrders(updated);
+
+    if (auth.currentUser) {
+      updateDoc(doc(db, PUBLIC_TICKETS_COLLECTION, id), {
+        isPaid,
+        updatedAt: serverTimestamp(),
+      }).catch((error) => {
+        handleFirestoreError(error, OperationType.UPDATE, `${PUBLIC_TICKETS_COLLECTION}/${id}`);
+      });
+    }
   },
 
   markReceiptSent(id: string) {
@@ -281,6 +498,16 @@ export const OrderStore = {
       return o;
     });
     this.saveOrders(updated);
+
+    if (auth.currentUser) {
+      updateDoc(doc(db, PUBLIC_TICKETS_COLLECTION, id), {
+        receiptEmailSent: true,
+        receiptEmailSentAt: timeStr,
+        updatedAt: serverTimestamp(),
+      }).catch((error) => {
+        handleFirestoreError(error, OperationType.UPDATE, `${PUBLIC_TICKETS_COLLECTION}/${id}`);
+      });
+    }
   },
 
   markWhatsappReceiptSent(id: string) {
@@ -296,30 +523,220 @@ export const OrderStore = {
       return o;
     });
     this.saveOrders(updated);
+
+    if (auth.currentUser) {
+      updateDoc(doc(db, PUBLIC_TICKETS_COLLECTION, id), {
+        receiptWhatsappSent: true,
+        receiptWhatsappSentAt: timeStr,
+        updatedAt: serverTimestamp(),
+      }).catch((error) => {
+        handleFirestoreError(error, OperationType.UPDATE, `${PUBLIC_TICKETS_COLLECTION}/${id}`);
+      });
+    }
   },
 
   deleteOrder(id: string) {
     const orders = this.getOrders();
     const updated = orders.filter((o) => o.id !== id);
     this.saveOrders(updated);
+
+    if (auth.currentUser) {
+      const batch = writeBatch(db);
+      batch.delete(doc(db, PUBLIC_TICKETS_COLLECTION, id));
+      batch.delete(doc(db, ORDER_CONTACTS_COLLECTION, id));
+      batch.commit().catch((error) => {
+        handleFirestoreError(error, OperationType.DELETE, `${PUBLIC_TICKETS_COLLECTION}/${id}`);
+      });
+    }
   },
 
   submitRating(id: string, rating: OrderRating) {
     const orders = this.getOrders();
+    const cleanRating: OrderRating = {
+      stars: Math.max(1, Math.min(5, Number(rating.stars) || 5)),
+      createdAt: rating.createdAt || Date.now(),
+      ...(rating.feedback && rating.feedback.trim()
+        ? { feedback: rating.feedback.trim().slice(0, 500) }
+        : {}),
+      ...(Array.isArray(rating.aspects) && rating.aspects.length > 0
+        ? { aspects: rating.aspects.slice(0, 10) }
+        : {}),
+    };
+
     const updated = orders.map((o) => {
       if (o.id === id) {
-        return { ...o, rating };
+        return { ...o, rating: cleanRating };
       }
       return o;
     });
     this.saveOrders(updated);
+
+    updateDoc(doc(db, PUBLIC_TICKETS_COLLECTION, id), {
+      rating: cleanRating,
+      updatedAt: serverTimestamp(),
+    }).catch((error) => {
+      handleFirestoreError(error, OperationType.UPDATE, `${PUBLIC_TICKETS_COLLECTION}/${id}`);
+    });
   },
 
   clearAllOrders() {
     this.saveOrders([]);
   },
 
-  // Listen to cross-window sync
+  /**
+   * Customer-side subscription: listens ONLY to the specific order IDs created on this customer device
+   * (zero blanket list queries, zero PII reads).
+   */
+  subscribeCustomerOrders(callback: (orders: StoreOrder[]) => void): () => void {
+    if (typeof window === 'undefined') return () => {};
+
+    const docUnsubs = new Map<string, () => void>();
+
+    const syncListeners = () => {
+      const myIds = getMyOrderIds();
+      // Remove stale listeners
+      for (const [id, unsub] of docUnsubs.entries()) {
+        if (!myIds.includes(id)) {
+          unsub();
+          docUnsubs.delete(id);
+        }
+      }
+      // Attach doc listener for each remembered customer order
+      for (const orderId of myIds) {
+        if (docUnsubs.has(orderId)) continue;
+        const unsub = onSnapshot(
+          doc(db, PUBLIC_TICKETS_COLLECTION, orderId),
+          (snap) => {
+            if (!snap.exists()) return;
+            const localOrders = this.getOrders();
+            const existingLocal = localOrders.find((o) => o.id === orderId);
+            const mergedOrder = mapDocToOrder(orderId, snap.data(), null, existingLocal);
+
+            const nextOrders = existingLocal
+              ? localOrders.map((o) => (o.id === orderId ? mergedOrder : o))
+              : [mergedOrder, ...localOrders];
+
+            this.saveOrders(nextOrders);
+            callback(nextOrders);
+          },
+          (error) => {
+            handleFirestoreError(
+              error,
+              OperationType.GET,
+              `${PUBLIC_TICKETS_COLLECTION}/${orderId}`
+            );
+          }
+        );
+        docUnsubs.set(orderId, unsub);
+      }
+    };
+
+    syncListeners();
+
+    const handleIdsChanged = () => syncListeners();
+    window.addEventListener('legend_my_order_ids_changed', handleIdsChanged);
+    const unsubLocal = this.subscribe(callback);
+
+    return () => {
+      window.removeEventListener('legend_my_order_ids_changed', handleIdsChanged);
+      unsubLocal();
+      for (const unsub of docUnsubs.values()) {
+        unsub();
+      }
+      docUnsubs.clear();
+    };
+  },
+
+  /**
+   * Staff-side real-time sync: attaches live Firestore listeners on public_tickets & order_contacts.
+   * Should ONLY be called when authenticated Staff (Cashier or SuperAdmin) is active.
+   */
+  subscribeStaffOrders(
+    callback: (orders: StoreOrder[]) => void,
+    onNewOrderCallback?: (order: StoreOrder) => void
+  ): () => void {
+    if (!auth.currentUser) {
+      return this.subscribe(callback);
+    }
+
+    let ticketsMap = new Map<string, Record<string, any>>();
+    let contactsMap = new Map<string, Record<string, any>>();
+    let initialTicketsLoaded = false;
+    const seenIds = new Set<string>();
+
+    const emitMerged = () => {
+      const localOrders = this.getOrders();
+      const merged: StoreOrder[] = [];
+      for (const [id, tData] of ticketsMap.entries()) {
+        const contact = contactsMap.get(id) || null;
+        const fallback = localOrders.find((o) => o.id === id);
+        merged.push(mapDocToOrder(id, tData, contact, fallback));
+      }
+      merged.sort((a, b) => b.timestamp - a.timestamp);
+      this.saveOrders(merged);
+      callback(merged);
+    };
+
+    const ticketsQuery = query(
+      collection(db, PUBLIC_TICKETS_COLLECTION),
+      orderBy('timestamp', 'desc'),
+      limit(200)
+    );
+
+    const unsubTickets = onSnapshot(
+      ticketsQuery,
+      (snapshot) => {
+        const newlyArrived: StoreOrder[] = [];
+        const nextTickets = new Map<string, Record<string, any>>();
+
+        snapshot.docs.forEach((d) => {
+          const data = d.data();
+          nextTickets.set(d.id, data);
+          if (initialTicketsLoaded && !seenIds.has(d.id) && data.status === 'menunggu') {
+            newlyArrived.push(
+              mapDocToOrder(d.id, data, contactsMap.get(d.id) || null)
+            );
+          }
+          seenIds.add(d.id);
+        });
+
+        initialTicketsLoaded = true;
+        ticketsMap = nextTickets;
+        emitMerged();
+
+        if (onNewOrderCallback && newlyArrived.length > 0) {
+          newlyArrived.forEach((ord) => onNewOrderCallback(ord));
+        }
+      },
+      (error) => {
+        handleFirestoreError(error, OperationType.LIST, PUBLIC_TICKETS_COLLECTION);
+      }
+    );
+
+    const unsubContacts = onSnapshot(
+      collection(db, ORDER_CONTACTS_COLLECTION),
+      (snapshot) => {
+        const nextContacts = new Map<string, Record<string, any>>();
+        snapshot.docs.forEach((d) => {
+          nextContacts.set(d.id, d.data());
+        });
+        contactsMap = nextContacts;
+        if (ticketsMap.size > 0) {
+          emitMerged();
+        }
+      },
+      (error) => {
+        handleFirestoreError(error, OperationType.LIST, ORDER_CONTACTS_COLLECTION);
+      }
+    );
+
+    return () => {
+      unsubTickets();
+      unsubContacts();
+    };
+  },
+
+  // Local cross-tab sync fallback
   subscribe(callback: (orders: StoreOrder[]) => void) {
     if (typeof window === 'undefined') return () => {};
 
@@ -359,7 +776,6 @@ export const OrderStore = {
     };
   },
 
-  // Listen specifically to newly incoming orders from any table or window
   onNewOrder(callback: (order: StoreOrder) => void) {
     if (typeof window === 'undefined') return () => {};
 

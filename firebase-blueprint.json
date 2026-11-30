@@ -1,0 +1,379 @@
+{
+  "entities": {
+    "MenuItem": {
+      "title": "MenuItem",
+      "description": "Item katalog menu makanan dan minuman Legend Resto 'N Music Lounge.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "ID unik item menu.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "description": "Nama masakan atau minuman.",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "category": {
+          "type": "string",
+          "description": "Kategori menu.",
+          "enum": ["main_course", "classic", "snack", "indomie", "sambal_side", "dessert", "beverages"]
+        },
+        "subCategory": {
+          "type": "string",
+          "description": "Sub-kategori opsional.",
+          "maxLength": 80
+        },
+        "price": {
+          "type": "number",
+          "description": "Harga menu dalam Rupiah."
+        },
+        "description": {
+          "type": "string",
+          "description": "Deskripsi singkat menu.",
+          "maxLength": 500
+        },
+        "image": {
+          "type": "string",
+          "description": "URL gambar menu.",
+          "maxLength": 600
+        },
+        "isPopular": {
+          "type": "boolean",
+          "description": "Penanda menu favorit."
+        },
+        "options": {
+          "type": "array",
+          "description": "Daftar opsi penyajian (maksimal 10 opsi)."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Waktu pembaruan server."
+        },
+        "updatedBy": {
+          "type": "string",
+          "description": "UID admin yang memperbarui.",
+          "maxLength": 128
+        }
+      },
+      "required": ["id", "name", "category", "price", "description", "updatedAt", "updatedBy"]
+    },
+    "StoreConfig": {
+      "title": "StoreConfig",
+      "description": "Konfigurasi publik toko (daftar menu habis dan QRIS statis toko).",
+      "type": "object",
+      "properties": {
+        "soldOutItemIds": {
+          "type": "array",
+          "description": "Daftar ID menu yang sedang habis (maksimal 200 item)."
+        },
+        "customQrisImage": {
+          "type": "string",
+          "description": "Data URL atau URL gambar QRIS toko.",
+          "maxLength": 700000
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Waktu pembaruan server."
+        },
+        "updatedBy": {
+          "type": "string",
+          "description": "UID staf/admin yang memperbarui.",
+          "maxLength": 128
+        }
+      },
+      "required": ["soldOutItemIds", "updatedAt", "updatedBy"]
+    },
+    "PublicTicket": {
+      "title": "PublicTicket",
+      "description": "Tiket pesanan non-PII untuk alur dapur, pelacakan meja pelanggan, dan status pembayaran.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "ID unik pesanan.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "orderNumber": {
+          "type": "string",
+          "description": "Nomor tiket tampilan (contoh: #LEGEND-101).",
+          "minLength": 2,
+          "maxLength": 40
+        },
+        "tableNumber": {
+          "type": "string",
+          "description": "Nomor meja (Meja 01 - Meja 13).",
+          "minLength": 5,
+          "maxLength": 20,
+          "pattern": "^Meja (0[1-9]|1[0-3])$"
+        },
+        "items": {
+          "type": "array",
+          "description": "Daftar item pesanan (1 sampai 50 item)."
+        },
+        "total": {
+          "type": "number",
+          "description": "Total tagihan pesanan dalam Rupiah."
+        },
+        "time": {
+          "type": "string",
+          "description": "Waktu tampilan singkat.",
+          "maxLength": 30
+        },
+        "timestamp": {
+          "type": "number",
+          "description": "Epoch milidetik pembuatan pesanan."
+        },
+        "paymentMethod": {
+          "type": "string",
+          "description": "Metode pembayaran yang dipilih.",
+          "minLength": 2,
+          "maxLength": 60
+        },
+        "isPaid": {
+          "type": "boolean",
+          "description": "Status lunas atau belum lunas."
+        },
+        "status": {
+          "type": "string",
+          "description": "Status pengerjaan pesanan.",
+          "enum": ["menunggu", "dimasak", "siap", "lunas", "batal"]
+        },
+        "notes": {
+          "type": "string",
+          "description": "Catatan pesanan untuk dapur.",
+          "maxLength": 300
+        },
+        "rating": {
+          "type": "object",
+          "description": "Ulasan bintang dan komentar pelanggan setelah lunas."
+        },
+        "tableTransferHistory": {
+          "type": "array",
+          "description": "Riwayat pindah meja (maksimal 20 perpindahan)."
+        },
+        "cancelReason": {
+          "type": "string",
+          "description": "Alasan pembatalan pesanan oleh kasir/admin.",
+          "maxLength": 200
+        },
+        "receiptEmailSent": {
+          "type": "boolean",
+          "description": "Penanda struk email terkirim."
+        },
+        "receiptEmailSentAt": {
+          "type": "string",
+          "description": "Waktu kirim struk email.",
+          "maxLength": 40
+        },
+        "receiptWhatsappSent": {
+          "type": "boolean",
+          "description": "Penanda struk WhatsApp terkirim."
+        },
+        "receiptWhatsappSentAt": {
+          "type": "string",
+          "description": "Waktu kirim struk WhatsApp.",
+          "maxLength": 40
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Timestamp server saat dibuat."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Timestamp server saat diperbarui."
+        }
+      },
+      "required": ["id", "orderNumber", "tableNumber", "items", "total", "time", "timestamp", "paymentMethod", "isPaid", "status", "createdAt", "updatedAt"]
+    },
+    "OrderContact": {
+      "title": "OrderContact",
+      "description": "Data kontak pribadi (PII) pemesan yang terisolasi khusus staf terverifikasi.",
+      "type": "object",
+      "properties": {
+        "orderId": {
+          "type": "string",
+          "description": "Referensi ID tiket pesanan.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "customerName": {
+          "type": "string",
+          "description": "Nama pemesan.",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "customerEmail": {
+          "type": "string",
+          "format": "email",
+          "description": "Email pemesan untuk e-receipt.",
+          "maxLength": 150
+        },
+        "customerWhatsapp": {
+          "type": "string",
+          "description": "Nomor WhatsApp pemesan terformat.",
+          "maxLength": 30
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Timestamp server saat dibuat."
+        }
+      },
+      "required": ["orderId", "customerName", "createdAt"]
+    },
+    "StaffRoleEntry": {
+      "title": "StaffRoleEntry",
+      "description": "Daftar otorisasi akun staf (Username/Password atau akun Google) untuk Kasir atau Super Admin.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "UID Firebase Auth untuk akun username/password.",
+          "maxLength": 128
+        },
+        "username": {
+          "type": "string",
+          "description": "Username singkat untuk login kasir/staf.",
+          "maxLength": 60
+        },
+        "authType": {
+          "type": "string",
+          "description": "Metode autentikasi akun staf.",
+          "enum": ["password", "google"]
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "description": "Email akun login staf (Gmail atau email internal staf).",
+          "minLength": 5,
+          "maxLength": 150
+        },
+        "role": {
+          "type": "string",
+          "description": "Peran staf di aplikasi.",
+          "enum": ["cashier", "superadmin"]
+        },
+        "displayName": {
+          "type": "string",
+          "description": "Nama tampilan staf.",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "addedBy": {
+          "type": "string",
+          "description": "UID Super Admin yang menambahkan.",
+          "maxLength": 128
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Timestamp server saat ditambahkan."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Timestamp server saat diperbarui."
+        }
+      },
+      "required": ["email", "role", "displayName", "addedBy", "createdAt", "updatedAt"]
+    },
+    "IntegrationSettings": {
+      "title": "IntegrationSettings",
+      "description": "Pengaturan integrasi Email Apps Script dan Meta WhatsApp Cloud API khusus staf.",
+      "type": "object",
+      "properties": {
+        "receiptScriptUrl": {
+          "type": "string",
+          "description": "URL Google Apps Script /exec.",
+          "maxLength": 400
+        },
+        "waPhoneNumberId": {
+          "type": "string",
+          "description": "Phone Number ID Meta Cloud API.",
+          "maxLength": 80
+        },
+        "waAccessToken": {
+          "type": "string",
+          "description": "Access Token Meta Cloud API.",
+          "maxLength": 600
+        },
+        "waTemplateName": {
+          "type": "string",
+          "description": "Nama template Utility Meta.",
+          "maxLength": 80
+        },
+        "waLanguageCode": {
+          "type": "string",
+          "description": "Kode bahasa template WhatsApp.",
+          "maxLength": 20
+        },
+        "waBackendRelayUrl": {
+          "type": "string",
+          "description": "URL backend relay opsional.",
+          "maxLength": 400
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Waktu pembaruan server."
+        },
+        "updatedBy": {
+          "type": "string",
+          "description": "UID admin yang memperbarui.",
+          "maxLength": 128
+        }
+      },
+      "required": ["updatedAt", "updatedBy"]
+    }
+  },
+  "firestore": {
+    "/menu_items/{itemId}": {
+      "schema": {
+        "$ref": "#/entities/MenuItem"
+      },
+      "description": "Katalog menu resmi Legend Resto yang dibaca publik dan dikelola Super Admin."
+    },
+    "/store_config/{configId}": {
+      "schema": {
+        "$ref": "#/entities/StoreConfig"
+      },
+      "description": "Pengaturan status menu habis dan barcode QRIS toko yang dibaca publik dan dikelola Super Admin."
+    },
+    "/public_tickets/{orderId}": {
+      "schema": {
+        "$ref": "#/entities/PublicTicket"
+      },
+      "description": "Tiket pesanan non-PII untuk pelacakan pelanggan dan antrean kasir/dapur."
+    },
+    "/order_contacts/{orderId}": {
+      "schema": {
+        "$ref": "#/entities/OrderContact"
+      },
+      "description": "Kontak pribadi (nama, email, WhatsApp) pemesan yang diisolasi hanya untuk staf terverifikasi."
+    },
+    "/staff_roles/{emailKey}": {
+      "schema": {
+        "$ref": "#/entities/StaffRoleEntry"
+      },
+      "description": "Daftar otorisasi email Google Kasir dan Super Admin."
+    },
+    "/integration_settings/{settingId}": {
+      "schema": {
+        "$ref": "#/entities/IntegrationSettings"
+      },
+      "description": "Konfigurasi integrasi struk Email dan WhatsApp khusus staf terverifikasi."
+    }
+  }
+}

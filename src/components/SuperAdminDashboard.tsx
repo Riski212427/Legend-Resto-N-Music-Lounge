@@ -51,11 +51,32 @@ import {
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { OrderStore, StoreOrder } from '../data/orderStore';
-import { LEGEND_MENU, MenuItem, MenuStore } from '../data/legendMenu';
+import { MenuItem, MenuStore } from '../data/legendMenu';
 import { TableQRManager } from './TableQRManager';
 import { printHtmlContent } from '../utils/printHelper';
 import { useTheme } from '../utils/theme';
 import { RESTO_INFO } from '../data/restoInfo';
+import { BrandLogo } from './BrandLogo';
+import {
+  BOOTSTRAP_SUPERADMIN_EMAIL,
+  BOOTSTRAP_SUPERADMIN_EMAILS,
+  resolvedFirebaseConfig,
+} from '../firebase';
+import {
+  createStaffAccountWithPassword,
+  removeStaffRole,
+  StaffRole,
+  StaffRoleRecord,
+  subscribeStaffRoles,
+  upsertStaffRole,
+} from '../utils/firebaseAuth';
+import {
+  saveCustomQrisToCloud,
+  saveIntegrationSettingsToCloud,
+  saveSoldOutItemIdsToCloud,
+  subscribeIntegrationSettings,
+  subscribeStoreConfig,
+} from '../utils/storeConfigSync';
 import {
   getReceiptScriptUrl,
   saveReceiptScriptUrl,
@@ -185,67 +206,55 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
     }
   };
 
-  // Staff Credentials State: Username, Password & PIN
-  const [superAdminUser, setSuperAdminUser] = useState<string>(() => {
-    try {
-      return localStorage.getItem('legend_user_superadmin') || 'admin';
-    } catch {
-      return 'admin';
-    }
-  });
-  const [superAdminPass, setSuperAdminPass] = useState<string>(() => {
-    try {
-      return localStorage.getItem('legend_pass_superadmin') || 'admin123';
-    } catch {
-      return 'admin123';
-    }
-  });
-  const [superAdminPin, setSuperAdminPin] = useState<string>(() => {
-    try {
-      return localStorage.getItem('legend_pin_superadmin') || '8888';
-    } catch {
-      return '8888';
-    }
-  });
+  // Staff Access Registry (Firestore /staff_roles - Username/Password or Google)
+  const [staffRoles, setStaffRoles] = useState<StaffRoleRecord[]>([]);
+  const [staffCreateMode, setStaffCreateMode] = useState<'password' | 'google'>('password');
+  const [newStaffEmail, setNewStaffEmail] = useState('');
+  const [newStaffPassword, setNewStaffPassword] = useState('');
+  const [showNewStaffPassword, setShowNewStaffPassword] = useState(false);
+  const [newStaffName, setNewStaffName] = useState('');
+  const [newStaffRole, setNewStaffRole] = useState<StaffRole>('cashier');
+  const [isSavingStaffRole, setIsSavingStaffRole] = useState(false);
+  const [staffCreateError, setStaffCreateError] = useState<string | null>(null);
+  const [staffCreateNeedsProviderEnable, setStaffCreateNeedsProviderEnable] = useState(false);
 
-  const [cashierUser, setCashierUser] = useState<string>(() => {
-    try {
-      return localStorage.getItem('legend_user_cashier') || 'kasir';
-    } catch {
-      return 'kasir';
-    }
-  });
-  const [cashierPass, setCashierPass] = useState<string>(() => {
-    try {
-      return localStorage.getItem('legend_pass_cashier') || 'kasir123';
-    } catch {
-      return 'kasir123';
-    }
-  });
-  const [cashierPin, setCashierPin] = useState<string>(() => {
-    try {
-      return localStorage.getItem('legend_pin_cashier') || '1234';
-    } catch {
-      return '1234';
-    }
-  });
-
-  const [credentialsSavedFeedback, setCredentialsSavedFeedback] = useState(false);
-
-  // Sync orders & menu catalog in real-time
+  // Sync orders, menu catalog, store config, integration settings & staff roles in real-time via Firestore
   useEffect(() => {
-    const unsub = OrderStore.subscribe((updated) => {
+    const unsubOrders = OrderStore.subscribeStaffOrders((updated) => {
       setOrders(updated);
     });
 
-    const handleMenuCatalogChanged = (e: any) => {
-      if (e.detail) setMenuCatalog(e.detail);
-    };
-    window.addEventListener('legend_menu_catalog_changed', handleMenuCatalogChanged);
+    const unsubMenu = MenuStore.subscribe((items) => {
+      setMenuCatalog(items);
+    });
+    void MenuStore.seedDefaultMenuIfEmpty();
+
+    const unsubConfig = subscribeStoreConfig((cfg) => {
+      setSoldOutItemIds(cfg.soldOutItemIds);
+      setCustomQrisImage(cfg.customQrisImage);
+    });
+
+    const unsubIntegration = subscribeIntegrationSettings((settings) => {
+      if (settings.receiptScriptUrl !== undefined) {
+        setReceiptScriptUrl(settings.receiptScriptUrl);
+        saveReceiptScriptUrl(settings.receiptScriptUrl);
+      }
+      if (settings.waConfig) {
+        setWaConfig(settings.waConfig);
+        saveWhatsappCloudConfig(settings.waConfig);
+      }
+    });
+
+    const unsubStaffRoles = subscribeStaffRoles((roles) => {
+      setStaffRoles(roles);
+    });
 
     return () => {
-      unsub();
-      window.removeEventListener('legend_menu_catalog_changed', handleMenuCatalogChanged);
+      unsubOrders();
+      unsubMenu();
+      unsubConfig();
+      unsubIntegration();
+      unsubStaffRoles();
     };
   }, []);
 
@@ -293,27 +302,93 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
       } catch {
         // ignore
       }
+      void saveSoldOutItemIdsToCloud(next);
       return next;
     });
   };
 
-  // Save new credentials
-  const handleSaveCredentials = (e: React.FormEvent) => {
+  // Create regular Username/Password account or authorize Google staff account
+  const handleAddStaffRole = async (e: React.FormEvent) => {
     e.preventDefault();
+    setStaffCreateError(null);
+    setStaffCreateNeedsProviderEnable(false);
+
+    if (staffCreateMode === 'password') {
+      const identifierClean = newStaffEmail.trim();
+      if (!identifierClean) {
+        setStaffCreateError('Mohon isi username atau email untuk akun kasir.');
+        return;
+      }
+      if (newStaffPassword.length < 6) {
+        setStaffCreateError('Password minimal 6 karakter.');
+        return;
+      }
+      setIsSavingStaffRole(true);
+      try {
+        const created = await createStaffAccountWithPassword({
+          identifier: identifierClean,
+          password: newStaffPassword,
+          role: newStaffRole,
+          displayName: newStaffName.trim(),
+        });
+        setNewStaffEmail('');
+        setNewStaffPassword('');
+        setNewStaffName('');
+        const loginHandle = created.username || created.email;
+        showNotification(
+          `Akun ${newStaffRole === 'superadmin' ? 'Super Admin' : 'Kasir'} "${loginHandle}" berhasil dibuat!`
+        );
+      } catch (err: any) {
+        const code = err?.code || '';
+        if (code === 'auth/operation-not-allowed') {
+          setStaffCreateNeedsProviderEnable(true);
+          setStaffCreateError(
+            `Provider Email/Password di project Firebase (${resolvedFirebaseConfig.projectId}) masih nonaktif. Aktifkan dulu 1x di Firebase Console → Authentication → Sign-in method → Email/Password, atau langsung gunakan mode "Hubungkan Gmail" yang sudah aktif otomatis.`
+          );
+        } else if (code === 'auth/email-already-in-use') {
+          setStaffCreateError('Username atau email ini sudah terdaftar. Gunakan nama lain.');
+        } else if (code === 'auth/weak-password') {
+          setStaffCreateError('Password terlalu lemah (minimal 6 karakter).');
+        } else {
+          setStaffCreateError(err?.message || 'Gagal membuat akun staf.');
+        }
+      } finally {
+        setIsSavingStaffRole(false);
+      }
+      return;
+    }
+
+    const emailClean = newStaffEmail.trim().toLowerCase();
+    if (!emailClean || !emailClean.includes('@')) {
+      setStaffCreateError('Mohon masukkan alamat email Google yang valid.');
+      return;
+    }
+    setIsSavingStaffRole(true);
     try {
-      localStorage.setItem('legend_user_superadmin', superAdminUser.trim() || 'admin');
-      localStorage.setItem('legend_pass_superadmin', superAdminPass.trim() || 'admin123');
-      localStorage.setItem('legend_pin_superadmin', superAdminPin.trim() || '8888');
+      await upsertStaffRole({
+        email: emailClean,
+        role: newStaffRole,
+        displayName: newStaffName.trim() || emailClean.split('@')[0],
+      });
+      setNewStaffEmail('');
+      setNewStaffName('');
+      showNotification(
+        `Akses Google ${newStaffRole === 'superadmin' ? 'Super Admin' : 'Kasir'} untuk ${emailClean} berhasil disimpan!`
+      );
+    } catch (err: any) {
+      setStaffCreateError(err?.message || 'Gagal menyimpan akses staf.');
+    } finally {
+      setIsSavingStaffRole(false);
+    }
+  };
 
-      localStorage.setItem('legend_user_cashier', cashierUser.trim() || 'kasir');
-      localStorage.setItem('legend_pass_cashier', cashierPass.trim() || 'kasir123');
-      localStorage.setItem('legend_pin_cashier', cashierPin.trim() || '1234');
-
-      setCredentialsSavedFeedback(true);
-      showNotification('Kredensial staf (Username, Password & PIN) berhasil diperbarui!');
-      setTimeout(() => setCredentialsSavedFeedback(false), 3000);
-    } catch {
-      // ignore
+  const handleRemoveStaffRole = async (entry: StaffRoleRecord) => {
+    try {
+      await removeStaffRole(entry.id);
+      const label = entry.username || entry.email;
+      showNotification(`Akses staf ${label} berhasil dicabut.`);
+    } catch (err: any) {
+      showNotification(err?.message || 'Gagal mencabut akses staf.');
     }
   };
 
@@ -324,14 +399,19 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
     const reader = new FileReader();
     reader.onloadend = () => {
       const base64 = reader.result as string;
+      if (base64.length > 700000) {
+        showNotification('Ukuran foto QRIS terlalu besar (maks. 500KB agar cepat dibuka pelanggan).');
+        return;
+      }
       setCustomQrisImage(base64);
       try {
         localStorage.setItem('legend_custom_qris_image', base64);
         window.dispatchEvent(new CustomEvent('legend_qris_image_updated', { detail: base64 }));
-        showNotification('Foto barcode QRIS toko berhasil disimpan & disinkronkan ke pelanggan!');
       } catch {
         // ignore
       }
+      void saveCustomQrisToCloud(base64);
+      showNotification('Foto barcode QRIS toko berhasil disimpan & disinkronkan ke semua perangkat!');
     };
     reader.readAsDataURL(file);
   };
@@ -341,10 +421,11 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
     try {
       localStorage.removeItem('legend_custom_qris_image');
       window.dispatchEvent(new CustomEvent('legend_qris_image_updated', { detail: null }));
-      showNotification('Barcode QRIS dikembalikan ke QRIS bawaan standar!');
     } catch {
       // ignore
     }
+    void saveCustomQrisToCloud(null);
+    showNotification('Barcode QRIS dikembalikan ke QRIS bawaan standar!');
   };
 
   // Execute void order
@@ -385,7 +466,7 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
     setIsMenuModalOpen(true);
   };
 
-  const handleSaveMenuSubmit = (e: React.FormEvent) => {
+  const handleSaveMenuSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!menuFormData.name.trim()) return;
 
@@ -400,11 +481,11 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
         image: menuFormData.image.trim() || undefined,
         isPopular: menuFormData.isPopular,
       };
-      MenuStore.updateItem(updated);
+      await MenuStore.updateItem(updated);
       setMenuCatalog(MenuStore.getMenu());
-      showNotification(`Menu "${updated.name}" berhasil diperbarui!`);
+      showNotification(`Menu "${updated.name}" berhasil diperbarui di database cloud!`);
     } else {
-      const created = MenuStore.addItem({
+      const created = await MenuStore.addItem({
         name: menuFormData.name.trim(),
         category: menuFormData.category,
         subCategory: menuFormData.subCategory.trim() || undefined,
@@ -414,16 +495,16 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
         isPopular: menuFormData.isPopular,
       });
       setMenuCatalog(MenuStore.getMenu());
-      showNotification(`Menu baru "${created.name}" berhasil ditambahkan!`);
+      showNotification(`Menu baru "${created.name}" berhasil ditambahkan ke database cloud!`);
     }
     setIsMenuModalOpen(false);
   };
 
-  const handleConfirmDeleteMenu = () => {
+  const handleConfirmDeleteMenu = async () => {
     if (menuItemToDelete) {
-      MenuStore.deleteItem(menuItemToDelete.id);
+      await MenuStore.deleteItem(menuItemToDelete.id);
       setMenuCatalog(MenuStore.getMenu());
-      showNotification(`Menu "${menuItemToDelete.name}" berhasil dihapus dari katalog!`);
+      showNotification(`Menu "${menuItemToDelete.name}" berhasil dihapus dari katalog cloud!`);
       setMenuItemToDelete(null);
     }
   };
@@ -767,13 +848,7 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
 
           <div>
             <div className="flex items-center gap-2">
-              <span className={`text-base sm:text-lg font-black uppercase font-serif tracking-wider ${
-                isDark
-                  ? 'text-transparent bg-clip-text bg-gradient-to-r from-amber-300 via-amber-400 to-amber-300'
-                  : 'text-amber-800'
-              }`}>
-                LEGEND RESTO
-              </span>
+              <BrandLogo size="sm" />
               <span className={`px-2.5 py-0.5 border text-[11px] font-black rounded-lg uppercase tracking-wider flex items-center gap-1 shadow-sm ${
                 isDark
                   ? 'bg-amber-500/20 border-amber-500 text-amber-400'
@@ -1801,11 +1876,12 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
                           return;
                         }
                         saveReceiptScriptUrl(clean);
+                        void saveIntegrationSettingsToCloud({ receiptScriptUrl: clean });
                         setReceiptScriptSaved(true);
                         setTestReceiptFeedback(null);
                         showNotification(
                           clean
-                            ? 'URL Google Apps Script E-Receipt berhasil disimpan!'
+                            ? 'URL Google Apps Script E-Receipt berhasil disimpan & disinkronkan!'
                             : 'URL Google Apps Script dikosongkan.'
                         );
                         setTimeout(() => setReceiptScriptSaved(false), 3000);
@@ -2150,9 +2226,10 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
                       type="button"
                       onClick={() => {
                         saveWhatsappCloudConfig(waConfig);
+                        void saveIntegrationSettingsToCloud({ waConfig });
                         setWaSavedFeedback(true);
                         setTestWaFeedback(null);
-                        showNotification('Pengaturan Meta WhatsApp Cloud API berhasil disimpan!');
+                        showNotification('Pengaturan Meta WhatsApp Cloud API berhasil disimpan & disinkronkan ke kasir!');
                         setTimeout(() => setWaSavedFeedback(false), 3000);
                       }}
                       className="px-4 py-2 bg-emerald-500 hover:bg-emerald-400 text-neutral-950 font-bold text-xs rounded-xl transition-colors cursor-pointer shrink-0"
@@ -2346,122 +2423,285 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
                 </div>
               </div>
 
-              {/* Staff Credentials Form */}
-              <form onSubmit={handleSaveCredentials} className="space-y-6">
-                {/* Super Admin Credentials */}
+              {/* Authorized Staff Google Accounts Registry */}
+              <div className="space-y-4">
                 <div
                   className={`p-4 border rounded-2xl space-y-3 ${
                     isDark ? 'bg-neutral-800/60 border-amber-500/30' : 'bg-neutral-50 border-amber-300'
                   }`}
                 >
-                  <div className={`flex items-center gap-2 font-bold text-xs uppercase tracking-wider pb-2 border-b ${
-                    isDark ? 'text-amber-400 border-neutral-700/50' : 'text-amber-800 border-neutral-200'
+                  <div className={`flex flex-wrap items-center justify-between gap-2 pb-2 border-b ${
+                    isDark ? 'border-neutral-700/50' : 'border-neutral-200'
                   }`}>
-                    <Crown className="w-4 h-4 fill-amber-500 text-amber-500" />
-                    <span>Akun Super Admin (Owner / Manajer)</span>
+                    <div className={`flex items-center gap-2 font-bold text-xs uppercase tracking-wider ${
+                      isDark ? 'text-amber-400' : 'text-amber-800'
+                    }`}>
+                      <Crown className="w-4 h-4 fill-amber-500 text-amber-500" />
+                      <span>Akun &amp; Akses Staf (Kasir / Manajer)</span>
+                    </div>
+                    <div className={`inline-flex rounded-xl p-0.5 border text-[11px] font-bold ${
+                      isDark ? 'bg-neutral-900 border-neutral-700' : 'bg-white border-neutral-300'
+                    }`}>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setStaffCreateMode('password');
+                          setStaffCreateError(null);
+                        }}
+                        className={`px-2.5 py-1 rounded-lg transition-colors cursor-pointer ${
+                          staffCreateMode === 'password'
+                            ? 'bg-amber-500 text-neutral-950'
+                            : isDark
+                            ? 'text-neutral-400 hover:text-neutral-200'
+                            : 'text-neutral-600 hover:text-neutral-900'
+                        }`}
+                      >
+                        Akun Biasa (Username &amp; Password)
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setStaffCreateMode('google');
+                          setStaffCreateError(null);
+                        }}
+                        className={`px-2.5 py-1 rounded-lg transition-colors cursor-pointer ${
+                          staffCreateMode === 'google'
+                            ? 'bg-amber-500 text-neutral-950'
+                            : isDark
+                            ? 'text-neutral-400 hover:text-neutral-200'
+                            : 'text-neutral-600 hover:text-neutral-900'
+                        }`}
+                      >
+                        Hubungkan Gmail
+                      </button>
+                    </div>
                   </div>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                    <div className="space-y-1">
-                      <label className={`text-[11px] font-semibold flex items-center gap-1 ${isDark ? 'text-neutral-400' : 'text-neutral-700'}`}>
-                        <User className="w-3 h-3 text-amber-500" />
-                        <span>Username:</span>
-                      </label>
-                      <input
-                        type="text"
-                        value={superAdminUser}
-                        onChange={(e) => setSuperAdminUser(e.target.value)}
-                        className={`w-full px-3 py-2 border rounded-xl text-xs font-mono focus:outline-none focus:border-amber-500 ${
-                          isDark ? 'bg-neutral-800 border-neutral-700 text-neutral-100' : 'bg-white border-neutral-300 text-neutral-900'
-                        }`}
-                        placeholder="admin"
-                        required
-                      />
+
+                  <p className={`text-xs leading-relaxed ${isDark ? 'text-neutral-400' : 'text-neutral-600'}`}>
+                    {staffCreateMode === 'password'
+                      ? 'Buat akun kasir langsung pakai username (misal: kasir1) dan password tanpa perlu menyiapkan email Gmail terpisah.'
+                      : `Pemilik utama (${BOOTSTRAP_SUPERADMIN_EMAIL}) selalu aktif. Anda juga bisa mengizinkan email Gmail staf agar masuk lewat Login Google.`}
+                  </p>
+
+                  {staffCreateError && (
+                    <div className="p-3 rounded-xl bg-rose-500/15 border border-rose-500/40 text-rose-400 text-xs space-y-2.5">
+                      <div className="flex items-start gap-2">
+                        <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                        <span className="leading-relaxed">{staffCreateError}</span>
+                      </div>
+                      {staffCreateNeedsProviderEnable && (
+                        <div className="flex flex-wrap gap-2 pl-6">
+                          <a
+                            href={`https://console.firebase.google.com/project/${resolvedFirebaseConfig.projectId}/authentication/providers`}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-400 text-neutral-950 font-bold text-[11px] transition-colors"
+                          >
+                            <ExternalLink className="w-3.5 h-3.5" />
+                            <span>Buka Firebase Console</span>
+                          </a>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setStaffCreateMode('google');
+                              setStaffCreateError(null);
+                              setStaffCreateNeedsProviderEnable(false);
+                              setNewStaffEmail('');
+                              setNewStaffPassword('');
+                            }}
+                            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg font-bold text-[11px] border transition-colors cursor-pointer ${
+                              isDark
+                                ? 'bg-neutral-900 hover:bg-neutral-800 text-neutral-100 border-neutral-700'
+                                : 'bg-white hover:bg-neutral-100 text-neutral-900 border-neutral-300'
+                            }`}
+                          >
+                            <span>Pakai Hubungkan Gmail (Langsung Aktif)</span>
+                          </button>
+                        </div>
+                      )}
                     </div>
-                    <div className="space-y-1">
-                      <label className={`text-[11px] font-semibold flex items-center gap-1 ${isDark ? 'text-neutral-400' : 'text-neutral-700'}`}>
-                        <Lock className="w-3 h-3 text-amber-500" />
-                        <span>Password:</span>
-                      </label>
-                      <input
-                        type="text"
-                        value={superAdminPass}
-                        onChange={(e) => setSuperAdminPass(e.target.value)}
-                        className={`w-full px-3 py-2 border rounded-xl text-xs font-mono focus:outline-none focus:border-amber-500 ${
-                          isDark ? 'bg-neutral-800 border-neutral-700 text-neutral-100' : 'bg-white border-neutral-300 text-neutral-900'
+                  )}
+
+                  {/* Add Staff Form */}
+                  <form onSubmit={handleAddStaffRole} className="grid grid-cols-1 sm:grid-cols-12 gap-2.5 pt-1">
+                    {staffCreateMode === 'password' ? (
+                      <>
+                        <div className="sm:col-span-3 relative">
+                          <User className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-neutral-500" />
+                          <input
+                            type="text"
+                            required
+                            value={newStaffEmail}
+                            onChange={(e) => setNewStaffEmail(e.target.value)}
+                            placeholder="Username (cth: kasir1)"
+                            className={`w-full pl-8 pr-3 py-2 border rounded-xl text-xs focus:outline-none focus:border-amber-500 ${
+                              isDark ? 'bg-neutral-900 border-neutral-700 text-neutral-100' : 'bg-white border-neutral-300 text-neutral-900'
+                            }`}
+                          />
+                        </div>
+                        <div className="sm:col-span-3 relative">
+                          <Lock className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-neutral-500" />
+                          <input
+                            type={showNewStaffPassword ? 'text' : 'password'}
+                            required
+                            minLength={6}
+                            value={newStaffPassword}
+                            onChange={(e) => setNewStaffPassword(e.target.value)}
+                            placeholder="Password (min. 6)"
+                            className={`w-full pl-8 pr-8 py-2 border rounded-xl text-xs focus:outline-none focus:border-amber-500 ${
+                              isDark ? 'bg-neutral-900 border-neutral-700 text-neutral-100' : 'bg-white border-neutral-300 text-neutral-900'
+                            }`}
+                          />
+                          <button
+                            type="button"
+                            onClick={() => setShowNewStaffPassword((prev) => !prev)}
+                            className="absolute right-2 top-1/2 -translate-y-1/2 text-neutral-400 hover:text-neutral-200 cursor-pointer"
+                            aria-label="Lihat atau sembunyikan password"
+                          >
+                            {showNewStaffPassword ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                          </button>
+                        </div>
+                        <input
+                          type="text"
+                          value={newStaffName}
+                          onChange={(e) => setNewStaffName(e.target.value)}
+                          placeholder="Nama staf (opsional)"
+                          className={`sm:col-span-2 px-3 py-2 border rounded-xl text-xs focus:outline-none focus:border-amber-500 ${
+                            isDark ? 'bg-neutral-900 border-neutral-700 text-neutral-100' : 'bg-white border-neutral-300 text-neutral-900'
+                          }`}
+                        />
+                        <select
+                          value={newStaffRole}
+                          onChange={(e) => setNewStaffRole(e.target.value as StaffRole)}
+                          className={`sm:col-span-2 px-2.5 py-2 border rounded-xl text-xs font-semibold focus:outline-none focus:border-amber-500 ${
+                            isDark ? 'bg-neutral-900 border-neutral-700 text-neutral-100' : 'bg-white border-neutral-300 text-neutral-900'
+                          }`}
+                        >
+                          <option value="cashier">Kasir POS</option>
+                          <option value="superadmin">Super Admin</option>
+                        </select>
+                        <button
+                          type="submit"
+                          disabled={isSavingStaffRole}
+                          className="sm:col-span-2 py-2 px-3 bg-amber-500 hover:bg-amber-400 text-neutral-950 font-black text-xs rounded-xl shadow-sm transition-colors cursor-pointer disabled:opacity-60"
+                        >
+                          {isSavingStaffRole ? 'Membuat...' : 'Buat Akun'}
+                        </button>
+                      </>
+                    ) : (
+                      <>
+                        <input
+                          type="email"
+                          required
+                          value={newStaffEmail}
+                          onChange={(e) => setNewStaffEmail(e.target.value)}
+                          placeholder="Email Google staf (misal: kasir.legend@gmail.com)"
+                          className={`sm:col-span-5 px-3 py-2 border rounded-xl text-xs focus:outline-none focus:border-amber-500 ${
+                            isDark ? 'bg-neutral-900 border-neutral-700 text-neutral-100' : 'bg-white border-neutral-300 text-neutral-900'
+                          }`}
+                        />
+                        <input
+                          type="text"
+                          value={newStaffName}
+                          onChange={(e) => setNewStaffName(e.target.value)}
+                          placeholder="Nama panggilan (opsional)"
+                          className={`sm:col-span-3 px-3 py-2 border rounded-xl text-xs focus:outline-none focus:border-amber-500 ${
+                            isDark ? 'bg-neutral-900 border-neutral-700 text-neutral-100' : 'bg-white border-neutral-300 text-neutral-900'
+                          }`}
+                        />
+                        <select
+                          value={newStaffRole}
+                          onChange={(e) => setNewStaffRole(e.target.value as StaffRole)}
+                          className={`sm:col-span-2 px-2.5 py-2 border rounded-xl text-xs font-semibold focus:outline-none focus:border-amber-500 ${
+                            isDark ? 'bg-neutral-900 border-neutral-700 text-neutral-100' : 'bg-white border-neutral-300 text-neutral-900'
+                          }`}
+                        >
+                          <option value="cashier">Kasir POS</option>
+                          <option value="superadmin">Super Admin</option>
+                        </select>
+                        <button
+                          type="submit"
+                          disabled={isSavingStaffRole}
+                          className="sm:col-span-2 py-2 px-3 bg-amber-500 hover:bg-amber-400 text-neutral-950 font-black text-xs rounded-xl shadow-sm transition-colors cursor-pointer disabled:opacity-60"
+                        >
+                          {isSavingStaffRole ? 'Menyimpan...' : 'Tambah Akses'}
+                        </button>
+                      </>
+                    )}
+                  </form>
+
+                  {/* Registered Staff List */}
+                  <div className="space-y-2 pt-2">
+                    {BOOTSTRAP_SUPERADMIN_EMAILS.map((adminEmail, idx) => (
+                      <div
+                        key={adminEmail}
+                        className={`p-3 rounded-xl border flex items-center justify-between gap-2 text-xs ${
+                          isDark ? 'bg-neutral-900/80 border-amber-500/30' : 'bg-white border-amber-200'
                         }`}
-                        placeholder="admin123"
-                        required
-                      />
-                    </div>
+                      >
+                        <div className="min-w-0">
+                          <p className={`font-bold truncate ${isDark ? 'text-amber-300' : 'text-amber-900'}`}>
+                            {adminEmail}
+                          </p>
+                          <p className={`text-[10px] ${isDark ? 'text-neutral-400' : 'text-neutral-600'}`}>
+                            {idx === 0
+                              ? 'Owner Utama Restoran · Login Google'
+                              : 'Admin / Developer Cadangan · Login Google'}
+                          </p>
+                        </div>
+                        <span className={`px-2 py-0.5 rounded-lg text-[10px] font-bold border shrink-0 ${
+                          isDark
+                            ? 'bg-amber-500/20 text-amber-300 border-amber-500/40'
+                            : 'bg-amber-100 text-amber-900 border-amber-300'
+                        }`}>
+                          {idx === 0 ? 'Super Admin Utama' : 'Super Admin'}
+                        </span>
+                      </div>
+                    ))}
+
+                    {staffRoles.map((entry) => (
+                      <div
+                        key={entry.id}
+                        className={`p-3 rounded-xl border flex items-center justify-between gap-2 text-xs ${
+                          isDark ? 'bg-neutral-900/70 border-neutral-700' : 'bg-white border-neutral-200'
+                        }`}
+                      >
+                        <div className="min-w-0">
+                          <p className={`font-bold truncate ${isDark ? 'text-neutral-100' : 'text-neutral-900'}`}>
+                            {entry.username ? `@${entry.username}` : entry.email}
+                          </p>
+                          <p className={`text-[10px] ${isDark ? 'text-neutral-400' : 'text-neutral-600'}`}>
+                            {entry.displayName} · {entry.authType === 'password' ? 'Username & Password' : 'Login Google'}
+                          </p>
+                        </div>
+                        <div className="flex items-center gap-2 shrink-0">
+                          <span
+                            className={`px-2 py-0.5 rounded-lg text-[10px] font-bold border ${
+                              entry.role === 'superadmin'
+                                ? isDark
+                                  ? 'bg-amber-500/20 text-amber-300 border-amber-500/40'
+                                  : 'bg-amber-100 text-amber-900 border-amber-300'
+                                : isDark
+                                ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'
+                                : 'bg-emerald-100 text-emerald-800 border-emerald-300'
+                            }`}
+                          >
+                            {entry.role === 'superadmin' ? 'Super Admin' : 'Kasir POS'}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => handleRemoveStaffRole(entry)}
+                            className="p-1.5 rounded-lg bg-rose-500/10 hover:bg-rose-500/20 text-rose-500 border border-rose-500/30 cursor-pointer"
+                            title="Cabut akses staf ini"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      </div>
+                    ))}
                   </div>
                 </div>
-
-                {/* Cashier Credentials */}
-                <div
-                  className={`p-4 border rounded-2xl space-y-3 ${
-                    isDark ? 'bg-neutral-800/60 border-neutral-700' : 'bg-neutral-50 border-neutral-200'
-                  }`}
-                >
-                  <div className={`flex items-center gap-2 font-bold text-xs uppercase tracking-wider pb-2 border-b ${
-                    isDark ? 'text-neutral-300 border-neutral-700/50' : 'text-neutral-800 border-neutral-200'
-                  }`}>
-                    <Receipt className="w-4 h-4 text-amber-500" />
-                    <span>Akun Kasir (POS & KDS Dapur)</span>
-                  </div>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                    <div className="space-y-1">
-                      <label className={`text-[11px] font-semibold flex items-center gap-1 ${isDark ? 'text-neutral-400' : 'text-neutral-700'}`}>
-                        <User className="w-3 h-3 text-amber-500" />
-                        <span>Username:</span>
-                      </label>
-                      <input
-                        type="text"
-                        value={cashierUser}
-                        onChange={(e) => setCashierUser(e.target.value)}
-                        className={`w-full px-3 py-2 border rounded-xl text-xs font-mono focus:outline-none focus:border-amber-500 ${
-                          isDark ? 'bg-neutral-800 border-neutral-700 text-neutral-100' : 'bg-white border-neutral-300 text-neutral-900'
-                        }`}
-                        placeholder="kasir"
-                        required
-                      />
-                    </div>
-                    <div className="space-y-1">
-                      <label className={`text-[11px] font-semibold flex items-center gap-1 ${isDark ? 'text-neutral-400' : 'text-neutral-700'}`}>
-                        <Lock className="w-3 h-3 text-amber-500" />
-                        <span>Password:</span>
-                      </label>
-                      <input
-                        type="text"
-                        value={cashierPass}
-                        onChange={(e) => setCashierPass(e.target.value)}
-                        className={`w-full px-3 py-2 border rounded-xl text-xs font-mono focus:outline-none focus:border-amber-500 ${
-                          isDark ? 'bg-neutral-800 border-neutral-700 text-neutral-100' : 'bg-white border-neutral-300 text-neutral-900'
-                        }`}
-                        placeholder="kasir123"
-                        required
-                      />
-                    </div>
-                  </div>
-                </div>
-
-                {credentialsSavedFeedback && (
-                  <div className={`p-3 border rounded-xl text-xs font-bold flex items-center gap-2 ${
-                    isDark
-                      ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-400'
-                      : 'bg-emerald-50 border-emerald-300 text-emerald-800'
-                  }`}>
-                    <CheckCircle2 className="w-4 h-4 shrink-0" />
-                    <span>Perubahan akun staf berhasil disimpan ke sistem!</span>
-                  </div>
-                )}
-
-                <button
-                  type="submit"
-                  className="w-full py-3 bg-gradient-to-r from-amber-500 to-amber-400 hover:from-amber-400 hover:to-amber-300 text-neutral-950 font-black text-xs rounded-xl shadow-md transition-all active:scale-95 cursor-pointer uppercase tracking-wider"
-                >
-                  Simpan Perubahan Kredensial Staf
-                </button>
-              </form>
+              </div>
             </div>
           </div>
         )}
