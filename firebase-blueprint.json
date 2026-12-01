@@ -389,6 +389,10 @@
           "description": "URL backend relay opsional.",
           "maxLength": 400
         },
+        "waSendPdf": {
+          "type": "boolean",
+          "description": "Aktifkan pengiriman lampiran PDF struk resmi via WhatsApp Cloud API / Relay."
+        },
         "updatedAt": {
           "type": "string",
           "format": "date-time",
@@ -401,6 +405,133 @@
         }
       },
       "required": ["updatedAt", "updatedBy"]
+    },
+    "UsageLimitsSettings": {
+      "title": "UsageLimitsSettings",
+      "description": "Pengaturan batas maksimal kuota Email, WhatsApp, dan anggaran monitoring Firebase yang dikelola Super Admin.",
+      "type": "object",
+      "properties": {
+        "firebasePlanMode": {
+          "type": "string",
+          "description": "Mode paket Firebase aktif untuk kalkulasi estimasi kuota/tagihan.",
+          "enum": ["spark", "blaze"]
+        },
+        "monthlyBudgetIdr": {
+          "type": "number",
+          "description": "Batas anggaran bulanan yang ditargetkan owner dalam Rupiah."
+        },
+        "dailyEmailLimit": {
+          "type": "number",
+          "description": "Batas maksimal pengiriman struk email per hari."
+        },
+        "stopEmailOnLimit": {
+          "type": "boolean",
+          "description": "Hentikan kirim email otomatis jika batas harian sudah tercapai."
+        },
+        "dailyWhatsappLimit": {
+          "type": "number",
+          "description": "Batas maksimal pengiriman struk WhatsApp per hari."
+        },
+        "stopWhatsappOnLimit": {
+          "type": "boolean",
+          "description": "Hentikan kirim WhatsApp otomatis jika batas harian sudah tercapai."
+        },
+        "waCostPerMessageIdr": {
+          "type": "number",
+          "description": "Estimasi tarif per pesan Utility Meta WhatsApp (Rupiah)."
+        },
+        "dailyFirestoreWriteAlert": {
+          "type": "number",
+          "description": "Ambang peringatan penulisan dokumen Firestore per hari."
+        },
+        "billingOwnerEmail": {
+          "type": "string",
+          "format": "email",
+          "description": "Email akun Google Cloud Billing / pengelola tagihan.",
+          "maxLength": 150
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Waktu pembaruan server."
+        },
+        "updatedBy": {
+          "type": "string",
+          "description": "UID Super Admin yang memperbarui.",
+          "maxLength": 128
+        }
+      },
+      "required": [
+        "firebasePlanMode",
+        "monthlyBudgetIdr",
+        "dailyEmailLimit",
+        "stopEmailOnLimit",
+        "dailyWhatsappLimit",
+        "stopWhatsappOnLimit",
+        "waCostPerMessageIdr",
+        "dailyFirestoreWriteAlert",
+        "updatedAt",
+        "updatedBy"
+      ]
+    },
+    "UsageMetric": {
+      "title": "UsageMetric",
+      "description": "Rekap real-time pemakaian pengiriman Email, WhatsApp (teks & PDF) per hari dan per bulan.",
+      "type": "object",
+      "properties": {
+        "periodKey": {
+          "type": "string",
+          "description": "Kunci periode (misal: daily_2026_12_01 atau monthly_2026_12).",
+          "minLength": 4,
+          "maxLength": 40
+        },
+        "periodType": {
+          "type": "string",
+          "description": "Jenis periode metrik.",
+          "enum": ["daily", "monthly"]
+        },
+        "emailSent": {
+          "type": "number",
+          "description": "Jumlah struk email terkirim sukses."
+        },
+        "emailFailed": {
+          "type": "number",
+          "description": "Jumlah pengiriman email gagal."
+        },
+        "waSent": {
+          "type": "number",
+          "description": "Jumlah struk WhatsApp terkirim sukses."
+        },
+        "waPdfSent": {
+          "type": "number",
+          "description": "Jumlah struk WhatsApp yang terkirim sebagai PDF."
+        },
+        "waFailed": {
+          "type": "number",
+          "description": "Jumlah pengiriman WhatsApp gagal."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Waktu pembaruan server."
+        },
+        "updatedBy": {
+          "type": "string",
+          "description": "UID staf yang memperbarui.",
+          "maxLength": 128
+        }
+      },
+      "required": [
+        "periodKey",
+        "periodType",
+        "emailSent",
+        "emailFailed",
+        "waSent",
+        "waPdfSent",
+        "waFailed",
+        "updatedAt",
+        "updatedBy"
+      ]
     }
   },
   "firestore": {
@@ -438,7 +569,13 @@
       "schema": {
         "$ref": "#/entities/IntegrationSettings"
       },
-      "description": "Konfigurasi integrasi struk Email dan WhatsApp khusus staf terverifikasi."
+      "description": "Konfigurasi integrasi struk Email, WhatsApp PDF, dan batas kuota khusus staf terverifikasi."
+    },
+    "/usage_metrics/{periodId}": {
+      "schema": {
+        "$ref": "#/entities/UsageMetric"
+      },
+      "description": "Metrik harian dan bulanan penggunaan Email dan WhatsApp struk untuk pemantauan Super Admin."
     }
   }
 }

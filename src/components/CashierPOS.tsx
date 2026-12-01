@@ -31,7 +31,8 @@ import {
   Moon,
   Mail,
   Lock,
-  Phone
+  Phone,
+  Download
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { OrderStore, StoreOrder, OrderStatus } from '../data/orderStore';
@@ -39,15 +40,27 @@ import { useTheme } from '../utils/theme';
 import { printHtmlContent } from '../utils/printHelper';
 import { RESTO_INFO, isQrisPayment } from '../data/restoInfo';
 import { BrandLogo } from './BrandLogo';
-import { sendReceiptViaAppsScript } from '../utils/emailReceipt';
+import { sendReceiptViaAppsScript, saveReceiptScriptUrl } from '../utils/emailReceipt';
 import {
   sendReceiptViaWhatsappCloud,
   formatWhatsappDisplay,
   buildWhatsappClickToChatUrl,
   saveWhatsappCloudConfig,
 } from '../utils/whatsappReceipt';
-import { saveReceiptScriptUrl } from '../utils/emailReceipt';
+import { downloadReceiptPdf } from '../utils/receiptPdf';
 import { subscribeIntegrationSettings } from '../utils/storeConfigSync';
+import {
+  canSendEmailReceipt,
+  canSendWhatsappReceipt,
+  createEmptyMetric,
+  getCachedUsageLimits,
+  getDailyPeriodKey,
+  recordReceiptUsageEvent,
+  subscribeCurrentUsageMetrics,
+  subscribeUsageLimits,
+  UsageLimitsConfig,
+  UsageMetricSnapshot,
+} from '../utils/usageMonitor';
 
 interface CashierPOSProps {
   onBackToCustomer: () => void;
@@ -126,6 +139,10 @@ export const CashierPOS: React.FC<CashierPOSProps> = ({
   const [posToast, setPosToast] = useState<string | null>(null);
   const [sendingReceiptId, setSendingReceiptId] = useState<string | null>(null);
   const [sendingWhatsappId, setSendingWhatsappId] = useState<string | null>(null);
+  const [usageLimits, setUsageLimits] = useState<UsageLimitsConfig>(() => getCachedUsageLimits());
+  const [todayUsage, setTodayUsage] = useState<UsageMetricSnapshot>(() =>
+    createEmptyMetric(getDailyPeriodKey(), 'daily')
+  );
   const posToastTimerRef = useRef<any>(null);
 
   const showPosToast = (msg: string) => {
@@ -270,9 +287,19 @@ export const CashierPOS: React.FC<CashierPOSProps> = ({
       }
     });
 
+    const unsubLimits = subscribeUsageLimits((limits) => {
+      setUsageLimits(limits);
+    });
+
+    const unsubMetrics = subscribeCurrentUsageMetrics(({ today }) => {
+      setTodayUsage(today);
+    });
+
     return () => {
       unsubStaffOrders();
       unsubIntegration();
+      unsubLimits();
+      unsubMetrics();
       if (bannerTimerRef.current) clearTimeout(bannerTimerRef.current);
     };
   }, []);
@@ -367,11 +394,21 @@ export const CashierPOS: React.FC<CashierPOSProps> = ({
       return null;
     }
 
+    const quotaCheck = canSendEmailReceipt(usageLimits, todayUsage);
+    if (!quotaCheck.allowed) {
+      const msg = quotaCheck.reason || 'Batas harian Email tercapai.';
+      if (forceResend || !order.customerWhatsapp) {
+        showPosToast(`${reasonPrefix ? `${reasonPrefix} ` : ''}${msg}`);
+      }
+      return msg;
+    }
+
     setSendingReceiptId(order.id);
     try {
       const res = await sendReceiptViaAppsScript(order);
       if (res.ok) {
         OrderStore.markReceiptSent(order.id);
+        void recordReceiptUsageEvent('email_sent');
         const msg = `E-Receipt terkirim ke ${order.customerEmail}`;
         if (forceResend || !order.customerWhatsapp) {
           showPosToast(`${reasonPrefix ? `${reasonPrefix} ` : ''}${msg}.`);
@@ -384,6 +421,7 @@ export const CashierPOS: React.FC<CashierPOSProps> = ({
         }
         return msg;
       } else {
+        void recordReceiptUsageEvent('email_failed');
         const msg = `Email gagal: ${res.message}`;
         if (forceResend || !order.customerWhatsapp) {
           showPosToast(`${reasonPrefix ? `${reasonPrefix} ` : ''}${msg}`);
@@ -407,12 +445,24 @@ export const CashierPOS: React.FC<CashierPOSProps> = ({
       return null;
     }
 
+    const quotaCheck = canSendWhatsappReceipt(usageLimits, todayUsage);
+    if (!quotaCheck.allowed) {
+      const msg = quotaCheck.reason || 'Batas harian WhatsApp tercapai.';
+      if (forceResend) {
+        showPosToast(`${reasonPrefix ? `${reasonPrefix} ` : ''}${msg}`);
+      }
+      return msg;
+    }
+
     setSendingWhatsappId(order.id);
     try {
       const res = await sendReceiptViaWhatsappCloud(order);
       if (res.ok) {
         OrderStore.markWhatsappReceiptSent(order.id);
-        const msg = `Struk WA Cloud API terkirim ke ${formatWhatsappDisplay(order.customerWhatsapp)}`;
+        void recordReceiptUsageEvent(res.sentAsPdf ? 'wa_pdf_sent' : 'wa_text_sent');
+        const msg = res.sentAsPdf
+          ? `Struk PDF WA terkirim ke ${formatWhatsappDisplay(order.customerWhatsapp)}`
+          : `Struk WA terkirim ke ${formatWhatsappDisplay(order.customerWhatsapp)}`;
         if (forceResend) {
           showPosToast(`${reasonPrefix ? `${reasonPrefix} ` : ''}${msg}.`);
         }
@@ -425,6 +475,7 @@ export const CashierPOS: React.FC<CashierPOSProps> = ({
         }
         return null;
       } else {
+        void recordReceiptUsageEvent('wa_failed');
         const msg = `WA Cloud API gagal: ${res.message}`;
         if (forceResend) {
           showPosToast(`${reasonPrefix ? `${reasonPrefix} ` : ''}${msg}`);
@@ -1284,7 +1335,7 @@ export const CashierPOS: React.FC<CashierPOSProps> = ({
                                       Struk WA Terkirim ✓
                                     </span>
                                   ) : ord.isPaid ? (
-                                    <div className="flex items-center gap-1">
+                                    <div className="flex flex-wrap items-center gap-1">
                                       <button
                                         type="button"
                                         disabled={sendingWhatsappId === ord.id}
@@ -1294,8 +1345,36 @@ export const CashierPOS: React.FC<CashierPOSProps> = ({
                                             ? 'bg-emerald-500/15 hover:bg-emerald-500/25 border-emerald-500/40 text-emerald-300'
                                             : 'bg-emerald-50 hover:bg-emerald-100 border-emerald-300 text-emerald-800'
                                         }`}
+                                        title="Kirim struk PDF resmi via Meta WhatsApp Cloud API"
                                       >
-                                        {sendingWhatsappId === ord.id ? 'Mengirim WA...' : 'Kirim Struk WA'}
+                                        {sendingWhatsappId === ord.id ? 'Mengirim WA...' : 'Kirim WA PDF'}
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={() => {
+                                          downloadReceiptPdf({
+                                            orderNumber: ord.orderNumber,
+                                            tableNumber: ord.tableNumber,
+                                            customerName: ord.customerName,
+                                            items: ord.items,
+                                            total: ord.total,
+                                            time: ord.time,
+                                            paymentMethod: ord.paymentMethod,
+                                            notes: ord.notes,
+                                            isPaid: ord.isPaid,
+                                            status: ord.status,
+                                          });
+                                          showPosToast(`File PDF struk ${ord.orderNumber} berhasil diunduh!`);
+                                        }}
+                                        className={`text-[9px] font-semibold px-1.5 py-0.5 rounded border transition-colors flex items-center gap-0.5 cursor-pointer ${
+                                          isDark
+                                            ? 'bg-amber-500/15 hover:bg-amber-500/25 border-amber-500/35 text-amber-300'
+                                            : 'bg-amber-50 hover:bg-amber-100 border-amber-300 text-amber-800'
+                                        }`}
+                                        title="Unduh file struk PDF untuk dikirim manual via WhatsApp"
+                                      >
+                                        <Download className="w-2.5 h-2.5" />
+                                        <span>Unduh PDF</span>
                                       </button>
                                       {buildWhatsappClickToChatUrl(ord) && (
                                         <a
@@ -2212,14 +2291,29 @@ export const CashierPOS: React.FC<CashierPOSProps> = ({
               </div>
 
               {/* Action Buttons */}
-              <div className="flex gap-2">
+              <div className="flex flex-col sm:flex-row gap-2">
                 <button
                   type="button"
                   onClick={() => handlePrintReceipt(selectedReceiptOrder)}
                   className="flex-1 py-2.5 bg-gradient-to-r from-amber-500 via-amber-400 to-amber-500 hover:from-amber-400 hover:to-amber-300 text-neutral-950 font-black text-xs sm:text-sm rounded-xl flex items-center justify-center gap-2 shadow-lg shadow-amber-500/20 active:scale-95 transition-all cursor-pointer"
                 >
                   <Printer className="w-4 h-4 stroke-[2.5]" />
-                  <span>Cetak Struk Pembayaran Kasir (Thermal)</span>
+                  <span>Cetak Thermal</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const fname = downloadReceiptPdf(selectedReceiptOrder);
+                    showPosToast(`File ${fname} berhasil diunduh!`);
+                  }}
+                  className={`py-2.5 px-4 border font-bold text-xs sm:text-sm rounded-xl flex items-center justify-center gap-2 active:scale-95 transition-all cursor-pointer ${
+                    isDark
+                      ? 'bg-neutral-800 hover:bg-neutral-700 border-amber-500/40 text-amber-400'
+                      : 'bg-amber-50 hover:bg-amber-100 border-amber-300 text-amber-900'
+                  }`}
+                >
+                  <Download className="w-4 h-4" />
+                  <span>Unduh PDF</span>
                 </button>
               </div>
             </motion.div>

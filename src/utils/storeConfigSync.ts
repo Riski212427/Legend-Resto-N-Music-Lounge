@@ -301,6 +301,8 @@ export function subscribeIntegrationSettings(
           templateName: String(data.waTemplateName || 'struk_pembayaran'),
           languageCode: String(data.waLanguageCode || 'id'),
           webhookRelayUrl: String(data.waBackendRelayUrl || ''),
+          sendPdfAttachment:
+            typeof data.waSendPdf === 'boolean' ? data.waSendPdf : true,
         },
       };
       callback(settings);
@@ -347,6 +349,12 @@ export async function saveIntegrationSettingsToCloud(
         (settings.waConfig?.webhookRelayUrl !== undefined
           ? settings.waConfig.webhookRelayUrl
           : prev.waBackendRelayUrl || '').slice(0, 400),
+      waSendPdf:
+        settings.waConfig?.sendPdfAttachment !== undefined
+          ? Boolean(settings.waConfig.sendPdfAttachment)
+          : typeof prev.waSendPdf === 'boolean'
+          ? prev.waSendPdf
+          : true,
       updatedAt: serverTimestamp(),
       updatedBy: user.uid,
     };

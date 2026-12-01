@@ -10,7 +10,8 @@ import {
   Loader2,
   AlertCircle,
   Lock,
-  Phone
+  Phone,
+  Download
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { PlacedOrder } from '../App';
@@ -18,6 +19,7 @@ import { OrderStore, StoreOrder } from '../data/orderStore';
 import { printHtmlContent } from '../utils/printHelper';
 import { sendReceiptViaAppsScript } from '../utils/emailReceipt';
 import { formatWhatsappDisplay } from '../utils/whatsappReceipt';
+import { downloadReceiptPdf } from '../utils/receiptPdf';
 import { RESTO_INFO } from '../data/restoInfo';
 
 interface CustomerReceiptModalProps {
@@ -465,14 +467,29 @@ Metode: ${order.paymentMethod}`;
 
           {/* Action Buttons */}
           <div className="space-y-2 pt-1">
-            <button
-              type="button"
-              onClick={handlePrint}
-              className="w-full py-2.5 bg-gradient-to-r from-amber-500 via-amber-400 to-amber-500 hover:from-amber-400 hover:to-amber-300 text-neutral-950 font-bold text-xs rounded-xl flex items-center justify-center gap-2 shadow-md shadow-amber-500/20 active:scale-95 transition-all cursor-pointer"
-            >
-              <Printer className="w-4 h-4" />
-              <span>Cetak / Simpan Struk PDF</span>
-            </button>
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={() => downloadReceiptPdf({ ...order, isPaid: isOrderPaid })}
+                className="py-2.5 px-3 bg-gradient-to-r from-amber-500 via-amber-400 to-amber-500 hover:from-amber-400 hover:to-amber-300 text-neutral-950 font-bold text-xs rounded-xl flex items-center justify-center gap-1.5 shadow-md shadow-amber-500/20 active:scale-95 transition-all cursor-pointer"
+              >
+                <Download className="w-4 h-4" />
+                <span>Unduh File PDF</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={handlePrint}
+                className={`py-2.5 px-3 border rounded-xl font-bold text-xs flex items-center justify-center gap-1.5 active:scale-95 transition-all cursor-pointer ${
+                  isDark
+                    ? 'bg-neutral-800 border-amber-500/40 text-amber-400 hover:bg-neutral-700'
+                    : 'bg-amber-50 border-amber-300 text-amber-900 hover:bg-amber-100'
+                }`}
+              >
+                <Printer className="w-4 h-4" />
+                <span>Cetak Struk</span>
+              </button>
+            </div>
 
             <div className="grid grid-cols-2 gap-2">
               <button

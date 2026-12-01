@@ -196,7 +196,7 @@ service cloud.firestore {
         && data.keys().hasOnly([
           'receiptScriptUrl', 'waPhoneNumberId', 'waAccessToken',
           'waTemplateName', 'waLanguageCode', 'waBackendRelayUrl',
-          'updatedAt', 'updatedBy'
+          'waSendPdf', 'updatedAt', 'updatedBy'
         ])
         && (!('receiptScriptUrl' in data) || (data.receiptScriptUrl is string && data.receiptScriptUrl.size() <= 400))
         && (!('waPhoneNumberId' in data) || (data.waPhoneNumberId is string && data.waPhoneNumberId.size() <= 80))
@@ -204,6 +204,51 @@ service cloud.firestore {
         && (!('waTemplateName' in data) || (data.waTemplateName is string && data.waTemplateName.size() <= 80))
         && (!('waLanguageCode' in data) || (data.waLanguageCode is string && data.waLanguageCode.size() <= 20))
         && (!('waBackendRelayUrl' in data) || (data.waBackendRelayUrl is string && data.waBackendRelayUrl.size() <= 400))
+        && (!('waSendPdf' in data) || data.waSendPdf is bool)
+        && data.updatedAt is timestamp
+        && data.updatedBy is string && data.updatedBy.size() >= 1 && data.updatedBy.size() <= 128;
+    }
+
+    function isValidUsageLimits(data) {
+      return data.keys().hasAll([
+          'firebasePlanMode', 'monthlyBudgetIdr', 'dailyEmailLimit', 'stopEmailOnLimit',
+          'dailyWhatsappLimit', 'stopWhatsappOnLimit', 'waCostPerMessageIdr',
+          'dailyFirestoreWriteAlert', 'updatedAt', 'updatedBy'
+        ])
+        && data.keys().hasOnly([
+          'firebasePlanMode', 'monthlyBudgetIdr', 'dailyEmailLimit', 'stopEmailOnLimit',
+          'dailyWhatsappLimit', 'stopWhatsappOnLimit', 'waCostPerMessageIdr',
+          'dailyFirestoreWriteAlert', 'billingOwnerEmail', 'updatedAt', 'updatedBy'
+        ])
+        && data.firebasePlanMode in ['spark', 'blaze']
+        && data.monthlyBudgetIdr is number && data.monthlyBudgetIdr >= 0 && data.monthlyBudgetIdr <= 500000000
+        && data.dailyEmailLimit is number && data.dailyEmailLimit >= 1 && data.dailyEmailLimit <= 100000
+        && data.stopEmailOnLimit is bool
+        && data.dailyWhatsappLimit is number && data.dailyWhatsappLimit >= 1 && data.dailyWhatsappLimit <= 100000
+        && data.stopWhatsappOnLimit is bool
+        && data.waCostPerMessageIdr is number && data.waCostPerMessageIdr >= 0 && data.waCostPerMessageIdr <= 50000
+        && data.dailyFirestoreWriteAlert is number && data.dailyFirestoreWriteAlert >= 100 && data.dailyFirestoreWriteAlert <= 10000000
+        && (!('billingOwnerEmail' in data) || (data.billingOwnerEmail is string && data.billingOwnerEmail.size() <= 150))
+        && data.updatedAt is timestamp
+        && data.updatedBy is string && data.updatedBy.size() >= 1 && data.updatedBy.size() <= 128;
+    }
+
+    function isValidUsageMetric(data) {
+      return data.keys().hasAll([
+          'periodKey', 'periodType', 'emailSent', 'emailFailed',
+          'waSent', 'waPdfSent', 'waFailed', 'updatedAt', 'updatedBy'
+        ])
+        && data.keys().hasOnly([
+          'periodKey', 'periodType', 'emailSent', 'emailFailed',
+          'waSent', 'waPdfSent', 'waFailed', 'updatedAt', 'updatedBy'
+        ])
+        && data.periodKey is string && data.periodKey.size() >= 4 && data.periodKey.size() <= 40
+        && data.periodType in ['daily', 'monthly']
+        && data.emailSent is number && data.emailSent >= 0 && data.emailSent <= 10000000
+        && data.emailFailed is number && data.emailFailed >= 0 && data.emailFailed <= 10000000
+        && data.waSent is number && data.waSent >= 0 && data.waSent <= 10000000
+        && data.waPdfSent is number && data.waPdfSent >= 0 && data.waPdfSent <= 10000000
+        && data.waFailed is number && data.waFailed >= 0 && data.waFailed <= 10000000
         && data.updatedAt is timestamp
         && data.updatedBy is string && data.updatedBy.size() >= 1 && data.updatedBy.size() <= 128;
     }
@@ -352,17 +397,32 @@ service cloud.firestore {
       allow delete: if isSuperAdmin() && isValidId(roleId);
     }
 
-    // 6. Receipt Integration Settings (Secrets isolated to verified Staff)
+    // 6. Receipt Integration & Usage Limit Settings (Secrets & Limits isolated to verified Staff)
     match /integration_settings/{settingId} {
       allow get: if isStaff() && isValidId(settingId);
       allow list: if false;
       allow create, update: if isSuperAdmin()
         && isValidId(settingId)
-        && settingId == 'receipts'
-        && isValidIntegrationSettings(incoming())
+        && incoming().updatedAt == request.time
+        && incoming().updatedBy == request.auth.uid
+        && (
+          (settingId == 'receipts' && isValidIntegrationSettings(incoming())) ||
+          (settingId == 'usage_limits' && isValidUsageLimits(incoming()))
+        );
+      allow delete: if isSuperAdmin() && isValidId(settingId);
+    }
+
+    // 7. Daily & Monthly Receipt/Usage Metrics (Updated atomically by Staff, read by Staff)
+    match /usage_metrics/{periodId} {
+      allow get: if isStaff() && isValidId(periodId);
+      allow list: if false;
+      allow create, update: if isStaff()
+        && isValidId(periodId)
+        && isValidUsageMetric(incoming())
+        && incoming().periodKey == periodId
         && incoming().updatedAt == request.time
         && incoming().updatedBy == request.auth.uid;
-      allow delete: if isSuperAdmin() && isValidId(settingId);
+      allow delete: if isSuperAdmin() && isValidId(periodId);
     }
   }
 }

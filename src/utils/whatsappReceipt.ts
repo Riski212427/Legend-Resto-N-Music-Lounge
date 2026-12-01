@@ -1,4 +1,5 @@
 import { RESTO_INFO } from '../data/restoInfo';
+import { generateReceiptPdfBase64, generateReceiptPdfBlob } from './receiptPdf';
 
 export const WA_CONFIG_STORAGE_KEY = 'legend_wa_cloud_config';
 
@@ -8,6 +9,7 @@ export interface WhatsappCloudConfig {
   templateName: string;
   languageCode: string;
   webhookRelayUrl: string;
+  sendPdfAttachment?: boolean;
 }
 
 export interface WhatsappReceiptPayload {
@@ -28,11 +30,14 @@ export interface WhatsappReceiptPayload {
   time: string;
   paymentMethod: string;
   notes?: string;
+  isPaid?: boolean;
+  status?: string;
 }
 
 export interface WhatsappReceiptResult {
   ok: boolean;
   status: 'sent' | 'not_configured' | 'invalid_number' | 'error';
+  sentAsPdf?: boolean;
   message: string;
 }
 
@@ -42,6 +47,7 @@ const DEFAULT_WA_CONFIG: WhatsappCloudConfig = {
   templateName: (import.meta.env.VITE_WA_TEMPLATE_NAME || 'struk_pembayaran').trim(),
   languageCode: (import.meta.env.VITE_WA_LANGUAGE_CODE || 'id').trim(),
   webhookRelayUrl: (import.meta.env.VITE_WA_WEBHOOK_URL || '').trim(),
+  sendPdfAttachment: true,
 };
 
 const formatRupiah = (val: number) =>
@@ -71,9 +77,6 @@ export function isValidWhatsappNumber(raw: string): boolean {
 export function formatWhatsappDisplay(raw?: string): string {
   const normalized = normalizeWhatsappNumber(raw || '');
   if (!normalized) return '';
-  if (normalized.startsWith('62')) {
-    return `+${normalized}`;
-  }
   return `+${normalized}`;
 }
 
@@ -86,9 +89,17 @@ export function getWhatsappCloudConfig(): WhatsappCloudConfig {
         return {
           phoneNumberId: (parsed.phoneNumberId ?? DEFAULT_WA_CONFIG.phoneNumberId).trim(),
           accessToken: (parsed.accessToken ?? DEFAULT_WA_CONFIG.accessToken).trim(),
-          templateName: (parsed.templateName || DEFAULT_WA_CONFIG.templateName || 'struk_pembayaran').trim(),
+          templateName: (
+            parsed.templateName ||
+            DEFAULT_WA_CONFIG.templateName ||
+            'struk_pembayaran'
+          ).trim(),
           languageCode: (parsed.languageCode || DEFAULT_WA_CONFIG.languageCode || 'id').trim(),
           webhookRelayUrl: (parsed.webhookRelayUrl ?? DEFAULT_WA_CONFIG.webhookRelayUrl).trim(),
+          sendPdfAttachment:
+            typeof parsed.sendPdfAttachment === 'boolean'
+              ? parsed.sendPdfAttachment
+              : DEFAULT_WA_CONFIG.sendPdfAttachment,
         };
       }
     } catch {
@@ -107,6 +118,7 @@ export function saveWhatsappCloudConfig(config: WhatsappCloudConfig): void {
       templateName: config.templateName.trim() || 'struk_pembayaran',
       languageCode: config.languageCode.trim() || 'id',
       webhookRelayUrl: config.webhookRelayUrl.trim(),
+      sendPdfAttachment: config.sendPdfAttachment !== false,
     };
     localStorage.setItem(WA_CONFIG_STORAGE_KEY, JSON.stringify(clean));
   } catch (e) {
@@ -123,11 +135,13 @@ export function isWhatsappCloudConfigured(config?: WhatsappCloudConfig): boolean
 
 // Meta Cloud API rejects newlines, tabs, and >4 consecutive spaces in template body parameters.
 function sanitizeTemplateParam(value: string, maxLen = 900): string {
-  return value
-    .replace(/[\r\n\t]+/g, ' ')
-    .replace(/\s{2,}/g, ' ')
-    .trim()
-    .slice(0, maxLen) || '-';
+  return (
+    value
+      .replace(/[\r\n\t]+/g, ' ')
+      .replace(/\s{2,}/g, ' ')
+      .trim()
+      .slice(0, maxLen) || '-'
+  );
 }
 
 export function buildWhatsappReceiptText(order: WhatsappReceiptPayload): string {
@@ -171,6 +185,36 @@ export function buildWhatsappClickToChatUrl(order: WhatsappReceiptPayload): stri
   return `https://wa.me/${to}?text=${encodeURIComponent(text)}`;
 }
 
+async function uploadPdfToMetaMedia(
+  phoneNumberId: string,
+  accessToken: string,
+  order: WhatsappReceiptPayload
+): Promise<{ mediaId: string; filename: string }> {
+  const { blob, filename } = generateReceiptPdfBlob({ ...order, isPaid: true, status: 'lunas' });
+  const formData = new FormData();
+  formData.append('messaging_product', 'whatsapp');
+  formData.append('type', 'application/pdf');
+  formData.append('file', new File([blob], filename, { type: 'application/pdf' }));
+
+  const uploadRes = await fetch(
+    `https://graph.facebook.com/v21.0/${encodeURIComponent(phoneNumberId)}/media`,
+    {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${accessToken}`,
+      },
+      body: formData,
+    }
+  );
+  const uploadData = await uploadRes.json();
+  if (!uploadRes.ok || !uploadData?.id) {
+    throw new Error(
+      uploadData?.error?.message || `Gagal mengunggah file PDF ke Meta Media API (${uploadRes.status}).`
+    );
+  }
+  return { mediaId: String(uploadData.id), filename };
+}
+
 export async function sendReceiptViaWhatsappCloud(
   order: WhatsappReceiptPayload,
   overrideConfig?: WhatsappCloudConfig
@@ -194,6 +238,8 @@ export async function sendReceiptViaWhatsappCloud(
     };
   }
 
+  const wantPdf = cfg.sendPdfAttachment !== false;
+
   const itemsSummary = sanitizeTemplateParam(
     order.items
       .map(
@@ -206,7 +252,16 @@ export async function sendReceiptViaWhatsappCloud(
     700
   );
 
-  const metaTemplatePayload = {
+  const bodyParameters = [
+    { type: 'text', text: sanitizeTemplateParam(order.customerName, 120) },
+    { type: 'text', text: sanitizeTemplateParam(order.orderNumber, 60) },
+    { type: 'text', text: sanitizeTemplateParam(order.tableNumber, 40) },
+    { type: 'text', text: sanitizeTemplateParam(formatRupiah(order.total), 60) },
+    { type: 'text', text: sanitizeTemplateParam(`${order.paymentMethod} - LUNAS`, 80) },
+    { type: 'text', text: itemsSummary },
+  ];
+
+  const textTemplatePayload = {
     messaging_product: 'whatsapp',
     recipient_type: 'individual',
     to,
@@ -219,23 +274,21 @@ export async function sendReceiptViaWhatsappCloud(
       components: [
         {
           type: 'body',
-          parameters: [
-            { type: 'text', text: sanitizeTemplateParam(order.customerName, 120) },
-            { type: 'text', text: sanitizeTemplateParam(order.orderNumber, 60) },
-            { type: 'text', text: sanitizeTemplateParam(order.tableNumber, 40) },
-            { type: 'text', text: sanitizeTemplateParam(formatRupiah(order.total), 60) },
-            { type: 'text', text: sanitizeTemplateParam(`${order.paymentMethod} - LUNAS`, 80) },
-            { type: 'text', text: itemsSummary },
-          ],
+          parameters: bodyParameters,
         },
       ],
     },
   };
 
-  // Mode 1: Jika tersedia Webhook / Backend Relay URL (disarankan untuk production dengan server/VPS)
+  // Mode 1: Webhook / Backend Relay URL (supports pdfBase64 + pdfFilename directly)
   if (cfg.webhookRelayUrl && /^https?:\/\/.+/i.test(cfg.webhookRelayUrl)) {
     try {
+      const pdfAsset = wantPdf
+        ? await generateReceiptPdfBase64({ ...order, isPaid: true, status: 'lunas' })
+        : null;
+
       const relayPayload = {
+        mode: pdfAsset ? 'pdf_document' : 'text_template',
         to,
         orderNumber: order.orderNumber,
         tableNumber: order.tableNumber,
@@ -248,7 +301,14 @@ export async function sendReceiptViaWhatsappCloud(
         textBody: buildWhatsappReceiptText(order),
         templateName: cfg.templateName || 'struk_pembayaran',
         languageCode: cfg.languageCode || 'id',
-        metaPayload: metaTemplatePayload,
+        metaPayload: textTemplatePayload,
+        ...(pdfAsset
+          ? {
+              pdfBase64: pdfAsset.base64,
+              pdfFilename: pdfAsset.filename,
+              pdfMimeType: pdfAsset.mimeType,
+            }
+          : {}),
       };
 
       const isAppsScript = /script\.google\.com\/macros\/s\//i.test(cfg.webhookRelayUrl);
@@ -268,7 +328,12 @@ export async function sendReceiptViaWhatsappCloud(
           return {
             ok: true,
             status: 'sent',
-            message: parsed.message || `Struk WhatsApp resmi terkirim ke +${to}.`,
+            sentAsPdf: Boolean(pdfAsset),
+            message:
+              parsed.message ||
+              (pdfAsset
+                ? `Struk PDF resmi terkirim lewat relay ke +${to}.`
+                : `Struk WhatsApp resmi terkirim ke +${to}.`),
           };
         }
         return {
@@ -281,7 +346,10 @@ export async function sendReceiptViaWhatsappCloud(
           return {
             ok: true,
             status: 'sent',
-            message: `Struk WhatsApp dikirim lewat relay ke +${to}.`,
+            sentAsPdf: Boolean(pdfAsset),
+            message: pdfAsset
+              ? `Struk PDF dikirim lewat relay ke +${to}.`
+              : `Struk WhatsApp dikirim lewat relay ke +${to}.`,
           };
         }
         return {
@@ -302,15 +370,97 @@ export async function sendReceiptViaWhatsappCloud(
   }
 
   // Mode 2: Langsung ke Meta WhatsApp Business Cloud API (Graph API v21.0)
+  const endpoint = `https://graph.facebook.com/v21.0/${encodeURIComponent(cfg.phoneNumberId)}/messages`;
   try {
-    const endpoint = `https://graph.facebook.com/v21.0/${encodeURIComponent(cfg.phoneNumberId)}/messages`;
+    if (wantPdf) {
+      try {
+        const { mediaId, filename } = await uploadPdfToMetaMedia(
+          cfg.phoneNumberId,
+          cfg.accessToken,
+          order
+        );
+        const pdfTemplatePayload = {
+          messaging_product: 'whatsapp',
+          recipient_type: 'individual',
+          to,
+          type: 'template',
+          template: {
+            name: cfg.templateName || 'struk_pembayaran',
+            language: {
+              code: cfg.languageCode || 'id',
+            },
+            components: [
+              {
+                type: 'header',
+                parameters: [
+                  {
+                    type: 'document',
+                    document: {
+                      id: mediaId,
+                      filename,
+                    },
+                  },
+                ],
+              },
+              {
+                type: 'body',
+                parameters: bodyParameters,
+              },
+            ],
+          },
+        };
+
+        const pdfResponse = await fetch(endpoint, {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${cfg.accessToken}`,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify(pdfTemplatePayload),
+        });
+        const pdfData = await pdfResponse.json();
+        if (pdfResponse.ok && Array.isArray(pdfData?.messages) && pdfData.messages.length > 0) {
+          return {
+            ok: true,
+            status: 'sent',
+            sentAsPdf: true,
+            message: `Struk PDF resmi (${filename}) terkirim otomatis ke +${to}.`,
+          };
+        }
+
+        const errCode = Number(pdfData?.error?.code || 0);
+        const errText = String(pdfData?.error?.message || '').toLowerCase();
+        const isHeaderMismatch =
+          errCode === 132000 ||
+          errCode === 132012 ||
+          errText.includes('header') ||
+          errText.includes('parameter') ||
+          errText.includes('document');
+
+        if (!isHeaderMismatch) {
+          const metaErrMsg =
+            pdfData?.error?.error_user_msg ||
+            pdfData?.error?.message ||
+            `Meta Graph API mengembalikan status ${pdfResponse.status}.`;
+          return {
+            ok: false,
+            status: 'error',
+            message: `Gagal kirim WhatsApp PDF: ${metaErrMsg}`,
+          };
+        }
+        // Fallback once to text-only template if Meta template header is not set to DOCUMENT yet
+      } catch (uploadErr) {
+        console.warn('Meta PDF media upload failed, falling back to text template:', uploadErr);
+      }
+    }
+
     const response = await fetch(endpoint, {
       method: 'POST',
       headers: {
         Authorization: `Bearer ${cfg.accessToken}`,
         'Content-Type': 'application/json',
       },
-      body: JSON.stringify(metaTemplatePayload),
+      body: JSON.stringify(textTemplatePayload),
     });
 
     const data = await response.json();
@@ -318,7 +468,10 @@ export async function sendReceiptViaWhatsappCloud(
       return {
         ok: true,
         status: 'sent',
-        message: `Struk WhatsApp resmi terkirim otomatis ke +${to} (ID: ${data.messages[0].id}).`,
+        sentAsPdf: false,
+        message: wantPdf
+          ? `Struk WA terkirim sebagai teks ke +${to} (pasang Header: Document pada template Meta '${cfg.templateName}' agar lampiran PDF ikut menempel).`
+          : `Struk WhatsApp resmi terkirim otomatis ke +${to} (ID: ${data.messages[0].id}).`,
       };
     }
 
@@ -345,9 +498,10 @@ export async function sendReceiptViaWhatsappCloud(
 export const META_WA_UTILITY_TEMPLATE_GUIDE = `Nama Template : struk_pembayaran
 Kategori      : UTILITY (Transaksional / Struk)
 Bahasa        : Indonesian (id)
+Header        : Document (PDF)  <-- Pilih Media -> Document agar PDF struk otomatis terlampir!
 
 Isi Body Template (6 Parameter):
-Halo {{1}}, pembayaran pesanan Anda di Legend Resto 'N Music Lounge telah *LUNAS*.
+Halo {{1}}, terlampir struk PDF resmi pesanan Anda di Legend Resto 'N Music Lounge (*LUNAS*).
 
 No. Tiket : {{2}}
 Meja      : {{3}}
@@ -355,4 +509,4 @@ Total     : {{4}}
 Metode    : {{5}}
 Menu      : {{6}}
 
-Terima kasih atas kunjungan Anda! Simpan pesan ini sebagai bukti pembayaran resmi.`;
+Terima kasih atas kunjungan Anda! Simpan file PDF ini sebagai bukti pembayaran resmi.`;
