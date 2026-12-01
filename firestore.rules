@@ -85,7 +85,7 @@ service cloud.firestore {
         && data.price is number && data.price >= 0 && data.price <= 50000000
         && data.description is string && data.description.size() <= 500
         && (!('subCategory' in data) || (data.subCategory is string && data.subCategory.size() <= 80))
-        && (!('image' in data) || (data.image is string && data.image.size() <= 600))
+        && (!('image' in data) || (data.image is string && data.image.size() <= 250000))
         && (!('isPopular' in data) || data.isPopular is bool)
         && (!('options' in data) || (data.options is list && data.options.size() <= 10 && (data.options.size() == 0 || data.options[0] is string)))
         && data.updatedAt is timestamp

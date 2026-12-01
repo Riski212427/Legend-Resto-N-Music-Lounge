@@ -689,7 +689,7 @@ function sanitizeMenuPayload(item: MenuItem, uid: string) {
     payload.subCategory = item.subCategory.trim().slice(0, 80);
   }
   if (item.image && item.image.trim()) {
-    payload.image = item.image.trim().slice(0, 600);
+    payload.image = item.image.trim().slice(0, 250000);
   }
   if (typeof item.isPopular === 'boolean') {
     payload.isPopular = item.isPopular;

@@ -39,8 +39,8 @@
         },
         "image": {
           "type": "string",
-          "description": "URL gambar menu.",
-          "maxLength": 600
+          "description": "URL gambar menu atau Data URL JPEG terkompresi.",
+          "maxLength": 250000
         },
         "isPopular": {
           "type": "boolean",

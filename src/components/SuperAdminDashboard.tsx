@@ -47,7 +47,9 @@ import {
   Loader2,
   Phone,
   Eye,
-  EyeOff
+  EyeOff,
+  Camera,
+  Image as ImageIcon
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { OrderStore, StoreOrder } from '../data/orderStore';
@@ -165,6 +167,7 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
     price: number;
     description: string;
     image: string;
+    optionsText: string;
     isPopular: boolean;
   }>({
     name: '',
@@ -173,8 +176,11 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
     price: 35000,
     description: '',
     image: '',
+    optionsText: '',
     isPopular: false,
   });
+  const [isCompressingMenuImage, setIsCompressingMenuImage] = useState(false);
+  const [menuImagePreviewError, setMenuImagePreviewError] = useState(false);
 
   // QRIS Custom Image Upload
   const [customQrisImage, setCustomQrisImage] = useState<string | null>(() => {
@@ -437,9 +443,88 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
     }
   };
 
+  const compressMenuImageToDataUrl = (file: File): Promise<string> => {
+    return new Promise((resolve, reject) => {
+      const objectUrl = URL.createObjectURL(file);
+      const img = new window.Image();
+      img.onload = () => {
+        try {
+          const maxDim = 480;
+          const ratio = Math.min(1, maxDim / Math.max(img.width || 1, img.height || 1));
+          const targetW = Math.max(1, Math.round(img.width * ratio));
+          const targetH = Math.max(1, Math.round(img.height * ratio));
+
+          const canvas = document.createElement('canvas');
+          canvas.width = targetW;
+          canvas.height = targetH;
+          const ctx = canvas.getContext('2d');
+          if (!ctx) {
+            URL.revokeObjectURL(objectUrl);
+            reject(new Error('Browser tidak mendukung pemrosesan gambar.'));
+            return;
+          }
+          ctx.drawImage(img, 0, 0, targetW, targetH);
+
+          let dataUrl = canvas.toDataURL('image/jpeg', 0.74);
+          if (dataUrl.length > 180000) {
+            dataUrl = canvas.toDataURL('image/jpeg', 0.52);
+          }
+          URL.revokeObjectURL(objectUrl);
+          if (dataUrl.length > 240000) {
+            reject(new Error('Ukuran foto masih terlalu besar setelah dikompres. Pilih foto lain.'));
+            return;
+          }
+          resolve(dataUrl);
+        } catch (err) {
+          URL.revokeObjectURL(objectUrl);
+          reject(err);
+        }
+      };
+      img.onerror = () => {
+        URL.revokeObjectURL(objectUrl);
+        reject(new Error('File gambar tidak dapat dibaca.'));
+      };
+      img.src = objectUrl;
+    });
+  };
+
+  const handleUploadMenuImage = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+
+    setIsCompressingMenuImage(true);
+    setMenuImagePreviewError(false);
+    try {
+      const compressed = await compressMenuImageToDataUrl(file);
+      setMenuFormData((prev) => ({ ...prev, image: compressed }));
+      const kb = Math.max(1, Math.round((compressed.length * 0.75) / 1024));
+      showNotification(`Foto menu siap disimpan (dikompres menjadi ~${kb} KB).`);
+    } catch (err: any) {
+      showNotification(err?.message || 'Gagal memproses foto menu.');
+    } finally {
+      setIsCompressingMenuImage(false);
+    }
+  };
+
+  const parseMenuOptions = (raw: string): string[] => {
+    const seen = new Set<string>();
+    const list: string[] = [];
+    for (const part of raw.split(',')) {
+      const clean = part.trim().slice(0, 60);
+      if (clean && !seen.has(clean.toLowerCase())) {
+        seen.add(clean.toLowerCase());
+        list.push(clean);
+        if (list.length >= 10) break;
+      }
+    }
+    return list;
+  };
+
   // Menu CRUD actions
   const handleOpenAddMenuModal = () => {
     setEditingMenuItem(null);
+    setMenuImagePreviewError(false);
     setMenuFormData({
       name: '',
       category: 'main_course',
@@ -447,6 +532,7 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
       price: 35000,
       description: '',
       image: 'https://images.unsplash.com/photo-1544025162-d76694265947?w=600&auto=format&fit=crop&q=80',
+      optionsText: '',
       isPopular: false,
     });
     setIsMenuModalOpen(true);
@@ -454,6 +540,7 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
 
   const handleOpenEditMenuModal = (item: MenuItem) => {
     setEditingMenuItem(item);
+    setMenuImagePreviewError(false);
     setMenuFormData({
       name: item.name,
       category: item.category,
@@ -461,6 +548,7 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
       price: item.price,
       description: item.description,
       image: item.image || '',
+      optionsText: Array.isArray(item.options) ? item.options.join(', ') : '',
       isPopular: !!item.isPopular,
     });
     setIsMenuModalOpen(true);
@@ -470,6 +558,14 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
     e.preventDefault();
     if (!menuFormData.name.trim()) return;
 
+    const cleanImage = menuFormData.image.trim();
+    if (cleanImage.length > 250000) {
+      showNotification('Ukuran gambar menu terlalu besar. Silakan upload ulang atau gunakan URL yang lebih pendek.');
+      return;
+    }
+
+    const parsedOptions = parseMenuOptions(menuFormData.optionsText);
+
     if (editingMenuItem) {
       const updated: MenuItem = {
         ...editingMenuItem,
@@ -478,7 +574,8 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
         subCategory: menuFormData.subCategory.trim() || undefined,
         price: Number(menuFormData.price) || 0,
         description: menuFormData.description.trim(),
-        image: menuFormData.image.trim() || undefined,
+        image: cleanImage || undefined,
+        options: parsedOptions.length > 0 ? parsedOptions : undefined,
         isPopular: menuFormData.isPopular,
       };
       await MenuStore.updateItem(updated);
@@ -491,7 +588,8 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
         subCategory: menuFormData.subCategory.trim() || undefined,
         price: Number(menuFormData.price) || 0,
         description: menuFormData.description.trim(),
-        image: menuFormData.image.trim() || undefined,
+        image: cleanImage || undefined,
+        options: parsedOptions.length > 0 ? parsedOptions : undefined,
         isPopular: menuFormData.isPopular,
       });
       setMenuCatalog(MenuStore.getMenu());
@@ -1509,6 +1607,11 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
                           <span className={`text-[10px] block truncate mt-0.5 ${isDark ? 'text-neutral-400' : 'text-neutral-600'}`}>
                             {item.subCategory || item.category}
                           </span>
+                          {item.options && item.options.length > 0 && (
+                            <span className={`text-[10px] block truncate mt-0.5 font-semibold ${isDark ? 'text-amber-300/80' : 'text-amber-700'}`}>
+                              Varian: {item.options.join(' / ')}
+                            </span>
+                          )}
                         </div>
                       </div>
 
@@ -2717,7 +2820,7 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
               initial={{ opacity: 0, scale: 0.95, y: 15 }}
               animate={{ opacity: 1, scale: 1, y: 0 }}
               exit={{ opacity: 0, scale: 0.95 }}
-              className={`border rounded-3xl p-6 max-w-lg w-full space-y-4 shadow-2xl ${
+              className={`border rounded-3xl p-5 sm:p-6 max-w-lg w-full max-h-[90vh] overflow-y-auto space-y-4 shadow-2xl ${
                 isDark ? 'bg-neutral-900 border-amber-500/40 text-neutral-100' : 'bg-white border-neutral-200 text-neutral-900'
               }`}
             >
@@ -2819,17 +2922,178 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
                   />
                 </div>
 
-                <div>
-                  <label className="block font-semibold mb-1">URL Gambar / Foto Menu</label>
+                {/* Foto / Gambar Menu (Upload + Preview + URL) */}
+                <div className={`p-3 rounded-2xl border space-y-2.5 ${
+                  isDark ? 'bg-neutral-950/60 border-neutral-800' : 'bg-neutral-50 border-neutral-200'
+                }`}>
+                  <div className="flex items-center justify-between">
+                    <label className="font-semibold flex items-center gap-1.5">
+                      <ImageIcon className="w-3.5 h-3.5 text-amber-500" />
+                      <span>Foto / Gambar Menu</span>
+                    </label>
+                    {menuFormData.image && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setMenuImagePreviewError(false);
+                          setMenuFormData({ ...menuFormData, image: '' });
+                        }}
+                        className="text-[11px] font-bold text-rose-500 hover:underline cursor-pointer"
+                      >
+                        Hapus Foto
+                      </button>
+                    )}
+                  </div>
+
+                  <div className="flex items-center gap-3">
+                    <div className={`w-20 h-20 rounded-xl border overflow-hidden shrink-0 flex items-center justify-center ${
+                      isDark ? 'bg-neutral-900 border-neutral-700' : 'bg-white border-neutral-300'
+                    }`}>
+                      {menuFormData.image && !menuImagePreviewError ? (
+                        <img
+                          src={menuFormData.image}
+                          alt="Preview menu"
+                          onLoad={() => setMenuImagePreviewError(false)}
+                          onError={() => setMenuImagePreviewError(true)}
+                          className="w-full h-full object-cover"
+                        />
+                      ) : (
+                        <ImageIcon className={`w-6 h-6 ${isDark ? 'text-neutral-600' : 'text-neutral-400'}`} />
+                      )}
+                    </div>
+
+                    <div className="flex-1 min-w-0 space-y-2">
+                      <label className={`w-full py-2 px-3 rounded-xl border text-[11px] font-bold flex items-center justify-center gap-1.5 cursor-pointer transition-colors ${
+                        isCompressingMenuImage
+                          ? 'opacity-60 cursor-wait'
+                          : isDark
+                          ? 'bg-amber-500/15 hover:bg-amber-500/25 border-amber-500/40 text-amber-300'
+                          : 'bg-amber-100 hover:bg-amber-200 border-amber-400 text-amber-900'
+                      }`}>
+                        {isCompressingMenuImage ? (
+                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                        ) : (
+                          <Camera className="w-3.5 h-3.5" />
+                        )}
+                        <span>
+                          {isCompressingMenuImage ? 'Mengompres foto...' : 'Upload Foto dari Galeri / HP'}
+                        </span>
+                        <input
+                          type="file"
+                          accept="image/*"
+                          disabled={isCompressingMenuImage}
+                          onChange={handleUploadMenuImage}
+                          className="hidden"
+                        />
+                      </label>
+
+                      {menuImagePreviewError && (
+                        <p className="text-[10px] text-rose-500 font-semibold">
+                          Link gambar gagal dimuat. Periksa URL atau upload foto langsung.
+                        </p>
+                      )}
+                    </div>
+                  </div>
+
+                  {menuFormData.image.startsWith('data:image/') ? (
+                    <div className={`px-3 py-2 rounded-xl border text-[11px] flex items-center justify-between gap-2 ${
+                      isDark ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-300' : 'bg-emerald-50 border-emerald-300 text-emerald-800'
+                    }`}>
+                      <span className="font-semibold truncate">
+                        ✓ Foto upload terkompresi (~{Math.max(1, Math.round((menuFormData.image.length * 0.75) / 1024))} KB)
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setMenuImagePreviewError(false);
+                          setMenuFormData({ ...menuFormData, image: '' });
+                        }}
+                        className="text-[10px] font-bold underline shrink-0 cursor-pointer"
+                      >
+                        Ganti URL
+                      </button>
+                    </div>
+                  ) : (
+                    <div>
+                      <input
+                        type="url"
+                        value={menuFormData.image}
+                        onChange={(e) => {
+                          setMenuImagePreviewError(false);
+                          setMenuFormData({ ...menuFormData, image: e.target.value });
+                        }}
+                        placeholder="Atau tempel URL gambar (https://...)"
+                        className={`w-full px-3 py-2 border rounded-xl focus:outline-none focus:border-amber-500 ${
+                          isDark ? 'bg-neutral-800 border-neutral-700 text-neutral-100' : 'bg-white border-neutral-300 text-neutral-900'
+                        }`}
+                      />
+                    </div>
+                  )}
+                </div>
+
+                {/* Opsi / Varian Menu */}
+                <div className="space-y-1.5">
+                  <label className="block font-semibold">
+                    Pilihan Varian / Opsi Menu <span className={`font-normal ${isDark ? 'text-neutral-400' : 'text-neutral-500'}`}>(Opsional, pisahkan dengan koma)</span>
+                  </label>
                   <input
-                    type="url"
-                    value={menuFormData.image}
-                    onChange={(e) => setMenuFormData({ ...menuFormData, image: e.target.value })}
-                    placeholder="https://images.unsplash.com/..."
+                    type="text"
+                    value={menuFormData.optionsText}
+                    onChange={(e) => setMenuFormData({ ...menuFormData, optionsText: e.target.value })}
+                    placeholder="Contoh: Panas, Es  atau  Goreng, Rebus"
                     className={`w-full px-3 py-2 border rounded-xl focus:outline-none focus:border-amber-500 ${
                       isDark ? 'bg-neutral-800 border-neutral-700 text-neutral-100' : 'bg-neutral-100 border-neutral-300 text-neutral-900'
                     }`}
                   />
+                  <div className="flex flex-wrap gap-1.5 pt-0.5">
+                    {[
+                      { label: '+ Panas / Es', val: 'Panas, Es' },
+                      { label: '+ Goreng / Rebus', val: 'Goreng, Rebus' },
+                      { label: '+ Original / Pedas', val: 'Original, Pedas' },
+                    ].map((preset) => (
+                      <button
+                        key={preset.label}
+                        type="button"
+                        onClick={() => setMenuFormData({ ...menuFormData, optionsText: preset.val })}
+                        className={`px-2 py-0.5 rounded-lg text-[10px] font-bold border transition-colors cursor-pointer ${
+                          isDark
+                            ? 'bg-neutral-800 hover:bg-neutral-700 text-amber-300 border-neutral-700'
+                            : 'bg-amber-50 hover:bg-amber-100 text-amber-800 border-amber-300'
+                        }`}
+                      >
+                        {preset.label}
+                      </button>
+                    ))}
+                    {menuFormData.optionsText.trim() && (
+                      <button
+                        type="button"
+                        onClick={() => setMenuFormData({ ...menuFormData, optionsText: '' })}
+                        className={`px-2 py-0.5 rounded-lg text-[10px] font-bold border cursor-pointer ${
+                          isDark
+                            ? 'bg-neutral-800 text-neutral-400 border-neutral-700 hover:text-rose-400'
+                            : 'bg-neutral-100 text-neutral-600 border-neutral-300 hover:text-rose-600'
+                        }`}
+                      >
+                        Kosongkan
+                      </button>
+                    )}
+                  </div>
+                  {parseMenuOptions(menuFormData.optionsText).length > 0 && (
+                    <div className="flex flex-wrap gap-1 pt-0.5">
+                      {parseMenuOptions(menuFormData.optionsText).map((opt) => (
+                        <span
+                          key={opt}
+                          className={`px-2 py-0.5 rounded-md text-[10px] font-bold border ${
+                            isDark
+                              ? 'bg-amber-500/15 text-amber-300 border-amber-500/30'
+                              : 'bg-amber-100 text-amber-900 border-amber-300'
+                          }`}
+                        >
+                          {opt}
+                        </span>
+                      ))}
+                    </div>
+                  )}
                 </div>
 
                 <div className="flex items-center gap-2 pt-1">

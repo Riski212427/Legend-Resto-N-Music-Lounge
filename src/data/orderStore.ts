@@ -221,7 +221,14 @@ export const OrderStore = {
     this.saveOrders(updated);
 
     // Atomic batch write to Firestore: public_tickets + isolated PII order_contacts
-    const boundedItems = sanitizeForFirestore(newOrder.items).slice(0, 50);
+    const compactItems = newOrder.items.slice(0, 50).map((ci) => {
+      if (ci.menu?.image && ci.menu.image.startsWith('data:')) {
+        const { image: _stripped, ...menuWithoutInlineImage } = ci.menu;
+        return { ...ci, menu: menuWithoutInlineImage };
+      }
+      return ci;
+    });
+    const boundedItems = sanitizeForFirestore(compactItems);
     const ticketPayload: Record<string, unknown> = {
       id: safeId,
       orderNumber: newOrder.orderNumber.slice(0, 40),
