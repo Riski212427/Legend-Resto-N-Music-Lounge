@@ -112,33 +112,33 @@ export const CustomerProfileModal: React.FC<CustomerProfileModalProps> = ({
 
           {/* Header Badge */}
           <div className="flex items-center gap-3">
-            <div className="w-12 h-12 rounded-2xl bg-gradient-to-br from-amber-400 to-amber-600 text-neutral-950 flex items-center justify-center font-bold shadow-md shadow-amber-500/20 shrink-0">
-              <QrCode className="w-6 h-6" />
+            <div className="w-11 h-11 rounded-2xl bg-gradient-to-br from-amber-400 to-amber-600 text-neutral-950 flex items-center justify-center font-bold shadow-md shadow-amber-500/20 shrink-0">
+              <QrCode className="w-5 h-5" />
             </div>
             <div className="min-w-0 flex-1">
               <div className={`flex items-center gap-1.5 text-[11px] font-extrabold uppercase tracking-wider ${
                 isDark ? 'text-amber-500' : 'text-amber-700'
               }`}>
                 <CheckCircle2 className={`w-3.5 h-3.5 ${isDark ? 'text-emerald-400' : 'text-emerald-600'}`} />
-                <span>Scan Berhasil · Terverifikasi</span>
+                <span>Meja Terdeteksi · Siap Pesan</span>
               </div>
               <h3 className={`text-base font-bold font-serif ${
                 isDark
                   ? 'text-transparent bg-clip-text bg-gradient-to-r from-amber-200 via-amber-400 to-amber-200'
                   : 'text-amber-900'
               }`}>
-                Data Pemesan & Struk Pembayaran
+                Lengkapi Identitas Pemesan
               </h3>
             </div>
           </div>
 
           <p className={`text-xs leading-relaxed ${isDark ? 'text-neutral-400' : 'text-neutral-600'}`}>
-            Masukkan nama, alamat email, dan nomor WhatsApp aktif. Struk pembayaran digital resmi akan otomatis dikirim setelah pembayaran dikonfirmasi lunas oleh kasir.
+            Cukup isi sekali untuk meja Anda. Data ini memastikan pesanan diantar ke orang yang tepat dan bukti pembayaran terkirim aman.
           </p>
 
           {/* Table Number Card with Switch Table Option */}
           <div
-            className={`p-3 rounded-2xl border space-y-3 text-xs ${
+            className={`p-3 rounded-2xl border text-xs ${
               isDark
                 ? 'bg-neutral-950/70 border-amber-500/30 text-neutral-200'
                 : 'bg-amber-50/80 border-amber-300 text-neutral-900'
@@ -201,86 +201,137 @@ export const CustomerProfileModal: React.FC<CustomerProfileModalProps> = ({
           {/* Form */}
           <form onSubmit={handleSubmit} className="space-y-3.5 pt-1">
             {/* Input Nama Pemesan */}
-            <div className="space-y-1">
-              <label
-                className={`block text-xs font-semibold flex items-center gap-1.5 ${
-                  isDark ? 'text-neutral-300' : 'text-neutral-700'
-                }`}
-              >
-                <User className="w-3.5 h-3.5 text-amber-500" />
-                <span>Nama Pemesan *</span>
-              </label>
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between gap-2">
+                <label
+                  className={`text-xs font-semibold flex items-center gap-1.5 ${
+                    isDark ? 'text-neutral-200' : 'text-neutral-800'
+                  }`}
+                >
+                  <User className="w-3.5 h-3.5 text-amber-500" />
+                  <span>Nama Anda *</span>
+                </label>
+                <span className={`text-[10px] font-semibold px-2 py-0.5 rounded-md ${
+                  isDark ? 'bg-neutral-800 text-neutral-400' : 'bg-neutral-100 text-neutral-600'
+                }`}>
+                  Panggilan Meja
+                </span>
+              </div>
               <input
                 type="text"
                 required
                 autoFocus
-                placeholder="Masukkan nama Anda (misal: Rian Pratama)"
+                placeholder="Contoh: Rian Pratama"
                 value={name}
                 onChange={(e) => setName(e.target.value)}
                 className={`w-full px-3.5 py-2.5 text-xs border rounded-xl focus:outline-none focus:border-amber-500 focus:ring-1 focus:ring-amber-500 transition-colors ${
                   isDark
-                    ? 'bg-neutral-800 border-neutral-700 text-neutral-100 placeholder:text-neutral-500'
+                    ? 'bg-neutral-800 border-neutral-700 text-neutral-100 placeholder:text-neutral-500 [color-scheme:dark]'
                     : 'bg-neutral-100 border-neutral-300 text-neutral-900 placeholder:text-neutral-400'
                 }`}
               />
-              <span className={`text-[10px] block ${isDark ? 'text-neutral-500' : 'text-neutral-400'}`}>
-                Nama akan tertera pada tiket dapur (KOT) & struk kasir.
+              <span className={`text-[10px] block ${isDark ? 'text-neutral-500' : 'text-neutral-500'}`}>
+                Tertera di tiket dapur agar pelayan tidak salah antar ke meja lain.
               </span>
             </div>
 
-            {/* Input Email Penerima Struk */}
-            <div className="space-y-1">
-              <label
-                className={`block text-xs font-semibold flex items-center gap-1.5 ${
-                  isDark ? 'text-neutral-300' : 'text-neutral-700'
-                }`}
-              >
-                <Mail className="w-3.5 h-3.5 text-amber-500" />
-                <span>Alamat Email (Untuk Menerima Struk) *</span>
-              </label>
-              <input
-                type="email"
-                required
-                placeholder="nama@email.com"
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                className={`w-full px-3.5 py-2.5 text-xs border rounded-xl font-mono focus:outline-none focus:border-amber-500 focus:ring-1 focus:ring-amber-500 transition-colors ${
-                  isDark
-                    ? 'bg-neutral-800 border-neutral-700 text-neutral-100 placeholder:text-neutral-500'
-                    : 'bg-neutral-100 border-neutral-300 text-neutral-900 placeholder:text-neutral-400'
-                }`}
-              />
-              <span className={`text-[10px] block ${isDark ? 'text-neutral-500' : 'text-neutral-400'}`}>
-                Struk pembayaran resmi, rincian menu, dan kode transaksi akan dikirimkan ke email ini setelah lunas.
-              </span>
-            </div>
+            {/* Dual Receipt & Order Contact Group */}
+            <div className={`p-3.5 rounded-2xl border space-y-3.5 ${
+              isDark
+                ? 'bg-neutral-950/60 border-neutral-800'
+                : 'bg-neutral-50 border-neutral-200'
+            }`}>
+              <div className={`pb-2 border-b space-y-1 ${isDark ? 'border-neutral-800' : 'border-neutral-200'}`}>
+                <div className="flex items-center justify-between gap-2">
+                  <span className={`text-[11px] font-extrabold uppercase tracking-wider flex items-center gap-1.5 ${
+                    isDark ? 'text-amber-400' : 'text-amber-800'
+                  }`}>
+                    <Receipt className="w-3.5 h-3.5" />
+                    <span>Pengiriman Bukti &amp; Info Pesanan</span>
+                  </span>
+                  <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${
+                    isDark ? 'bg-emerald-500/15 text-emerald-400' : 'bg-emerald-100 text-emerald-800'
+                  }`}>
+                    2 Jalur Otomatis
+                  </span>
+                </div>
+                <p className={`text-[10px] leading-relaxed ${isDark ? 'text-neutral-400' : 'text-neutral-600'}`}>
+                  Kenapa isi keduanya? <strong>Email</strong> untuk arsip struk resmi (cocok untuk reimburse/riwayat), dan <strong>WhatsApp</strong> agar info pesanan &amp; salinan nota cepat langsung masuk ke chat Anda.
+                </p>
+              </div>
 
-            {/* Input Nomor WhatsApp Penerima Struk */}
-            <div className="space-y-1">
-              <label
-                className={`block text-xs font-semibold flex items-center gap-1.5 ${
-                  isDark ? 'text-neutral-300' : 'text-neutral-700'
-                }`}
-              >
-                <Phone className="w-3.5 h-3.5 text-amber-500" />
-                <span>Nomor WhatsApp (Untuk Struk WA) *</span>
-              </label>
-              <input
-                type="tel"
-                inputMode="tel"
-                required
-                placeholder="081234567890"
-                value={whatsapp}
-                onChange={(e) => setWhatsapp(e.target.value)}
-                className={`w-full px-3.5 py-2.5 text-xs border rounded-xl font-mono focus:outline-none focus:border-amber-500 focus:ring-1 focus:ring-amber-500 transition-colors ${
-                  isDark
-                    ? 'bg-neutral-800 border-neutral-700 text-neutral-100 placeholder:text-neutral-500'
-                    : 'bg-neutral-100 border-neutral-300 text-neutral-900 placeholder:text-neutral-400'
-                }`}
-              />
-              <span className={`text-[10px] block ${isDark ? 'text-neutral-500' : 'text-neutral-400'}`}>
-                Contoh: 081234567890 (otomatis diformat ke 628... untuk pengiriman struk WA dari kasir).
-              </span>
+              {/* Input Email Penerima Struk */}
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between gap-2">
+                  <label
+                    className={`text-xs font-semibold flex items-center gap-1.5 ${
+                      isDark ? 'text-neutral-200' : 'text-neutral-800'
+                    }`}
+                  >
+                    <Mail className="w-3.5 h-3.5 text-amber-500" />
+                    <span>Alamat Email *</span>
+                  </label>
+                  <span className={`text-[10px] font-semibold px-2 py-0.5 rounded-md border ${
+                    isDark
+                      ? 'bg-amber-500/10 border-amber-500/25 text-amber-300'
+                      : 'bg-amber-50 border-amber-300 text-amber-800'
+                  }`}>
+                    Arsip Struk Resmi
+                  </span>
+                </div>
+                <input
+                  type="email"
+                  required
+                  placeholder="nama@email.com"
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  className={`w-full px-3.5 py-2.5 text-xs border rounded-xl font-mono focus:outline-none focus:border-amber-500 focus:ring-1 focus:ring-amber-500 transition-colors ${
+                    isDark
+                      ? 'bg-neutral-800 border-neutral-700 text-neutral-100 placeholder:text-neutral-500 [color-scheme:dark] [&:-webkit-autofill]:[box-shadow:0_0_0_1000px_#262626_inset] [&:-webkit-autofill]:[-webkit-text-fill-color:#f5f5f5]'
+                      : 'bg-white border-neutral-300 text-neutral-900 placeholder:text-neutral-400'
+                  }`}
+                />
+                <span className={`text-[10px] block ${isDark ? 'text-neutral-500' : 'text-neutral-500'}`}>
+                  Rincian item &amp; kode transaksi resmi dikirim ke inbox setelah lunas.
+                </span>
+              </div>
+
+              {/* Input Nomor WhatsApp Penerima Struk */}
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between gap-2">
+                  <label
+                    className={`text-xs font-semibold flex items-center gap-1.5 ${
+                      isDark ? 'text-neutral-200' : 'text-neutral-800'
+                    }`}
+                  >
+                    <Phone className="w-3.5 h-3.5 text-emerald-500" />
+                    <span>Nomor WhatsApp *</span>
+                  </label>
+                  <span className={`text-[10px] font-semibold px-2 py-0.5 rounded-md border ${
+                    isDark
+                      ? 'bg-emerald-500/10 border-emerald-500/25 text-emerald-300'
+                      : 'bg-emerald-50 border-emerald-300 text-emerald-800'
+                  }`}>
+                    Notifikasi &amp; Nota Cepat
+                  </span>
+                </div>
+                <input
+                  type="tel"
+                  inputMode="tel"
+                  required
+                  placeholder="081234567890"
+                  value={whatsapp}
+                  onChange={(e) => setWhatsapp(e.target.value)}
+                  className={`w-full px-3.5 py-2.5 text-xs border rounded-xl font-mono focus:outline-none focus:border-amber-500 focus:ring-1 focus:ring-amber-500 transition-colors ${
+                    isDark
+                      ? 'bg-neutral-800 border-neutral-700 text-neutral-100 placeholder:text-neutral-500 [color-scheme:dark] [&:-webkit-autofill]:[box-shadow:0_0_0_1000px_#262626_inset] [&:-webkit-autofill]:[-webkit-text-fill-color:#f5f5f5]'
+                      : 'bg-white border-neutral-300 text-neutral-900 placeholder:text-neutral-400'
+                  }`}
+                />
+                <span className={`text-[10px] block ${isDark ? 'text-neutral-500' : 'text-neutral-500'}`}>
+                  Jika ada menu habis/konfirmasi kasir &amp; salinan nota langsung dikirim ke WA (format 08... atau 628...).
+                </span>
+              </div>
             </div>
 
             {/* Security & Lock Guarantee Note */}
@@ -293,21 +344,21 @@ export const CustomerProfileModal: React.FC<CustomerProfileModalProps> = ({
             >
               <div className={`flex items-center gap-1.5 font-bold ${isDark ? 'text-amber-400' : 'text-amber-800'}`}>
                 <ShieldCheck className={`w-3.5 h-3.5 shrink-0 ${isDark ? 'text-amber-400' : 'text-amber-700'}`} />
-                <span>Kerahasiaan & Kunci Otomatis Saat Memesan</span>
+                <span>Privasi Terjaga &amp; Terhubung ke {tableNumber}</span>
               </div>
               <p className="text-[10px] leading-relaxed">
-                Setelah disimpan, <strong>nama pemesan dan nomor meja otomatis tercatat dan tidak bisa diubah</strong> terutama saat Anda ingin memesan menu di keranjang.
+                Nama dan meja otomatis terkunci selama sesi pemesanan agar order Anda tidak tertukar. Kontak hanya digunakan untuk transaksi ini.
               </p>
             </div>
 
             {/* Submit Action */}
-            <div className="pt-2 flex gap-2">
+            <div className="pt-1 flex gap-2">
               <button
                 type="submit"
                 className="w-full py-3 bg-gradient-to-r from-amber-500 via-amber-400 to-amber-500 hover:from-amber-400 hover:to-amber-300 text-neutral-950 font-bold text-xs uppercase tracking-wide rounded-xl shadow-lg shadow-amber-500/25 active:scale-[0.99] transition-all flex items-center justify-center gap-2 cursor-pointer"
               >
                 <Receipt className="w-4 h-4 stroke-[2.5]" />
-                <span>Simpan & Lanjut Memesan</span>
+                <span>Simpan &amp; Lanjut Pilih Menu</span>
                 <ArrowRight className="w-4 h-4 stroke-[2.5]" />
               </button>
             </div>

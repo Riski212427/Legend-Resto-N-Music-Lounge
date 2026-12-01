@@ -693,7 +693,7 @@ export const OrderStore = {
     const ticketsQuery = query(
       collection(db, PUBLIC_TICKETS_COLLECTION),
       orderBy('timestamp', 'desc'),
-      limit(200)
+      limit(500)
     );
 
     const unsubTickets = onSnapshot(

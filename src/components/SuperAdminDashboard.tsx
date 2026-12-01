@@ -27,6 +27,7 @@ import {
   ExternalLink,
   SlidersHorizontal,
   ChevronRight,
+  ChevronDown,
   User,
   Lock,
   MessageSquareQuote,
@@ -49,7 +50,8 @@ import {
   Eye,
   EyeOff,
   Camera,
-  Image as ImageIcon
+  Image as ImageIcon,
+  Calendar
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { OrderStore, StoreOrder } from '../data/orderStore';
@@ -114,8 +116,24 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
   // Global Theme (Dark / Light) with unified localStorage persistence
   const { theme, isDark, toggleTheme: handleToggleTheme } = useTheme();
 
-  // Financial Chart Timeframe Filter: 'harian' | 'mingguan' | 'bulanan'
-  const [chartPeriod, setChartPeriod] = useState<'harian' | 'mingguan' | 'bulanan'>('harian');
+  // Financial Report Date Filter: default 'harian' (7 Hari Terakhir)
+  type ReportPeriod = 'hari_ini' | 'harian' | 'mingguan' | 'bulanan' | 'semua' | 'custom';
+  const [chartPeriod, setChartPeriod] = useState<ReportPeriod>('harian');
+  const [customStartDate, setCustomStartDate] = useState<string>(() => {
+    const d = new Date();
+    d.setDate(d.getDate() - 6);
+    const y = d.getFullYear();
+    const m = String(d.getMonth() + 1).padStart(2, '0');
+    const day = String(d.getDate()).padStart(2, '0');
+    return `${y}-${m}-${day}`;
+  });
+  const [customEndDate, setCustomEndDate] = useState<string>(() => {
+    const d = new Date();
+    const y = d.getFullYear();
+    const m = String(d.getMonth() + 1).padStart(2, '0');
+    const day = String(d.getDate()).padStart(2, '0');
+    return `${y}-${m}-${day}`;
+  });
 
   // Google Apps Script E-Receipt Config State
   const [receiptScriptUrl, setReceiptScriptUrl] = useState(() => getReceiptScriptUrl());
@@ -141,6 +159,30 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
   } | null>(null);
   const [showWaGuide, setShowWaGuide] = useState(false);
   const [copiedWaTemplate, setCopiedWaTemplate] = useState(false);
+
+  // Collapsible sections in Tab Pengaturan
+  type SettingsSectionKey = 'qris' | 'email' | 'whatsapp' | 'staff';
+  const [expandedSettingsSections, setExpandedSettingsSections] = useState<
+    Record<SettingsSectionKey, boolean>
+  >({
+    qris: false,
+    email: false,
+    whatsapp: false,
+    staff: false,
+  });
+  const toggleSettingsSection = (key: SettingsSectionKey) => {
+    setExpandedSettingsSections((prev) => ({ ...prev, [key]: !prev[key] }));
+  };
+  const areAllSettingsExpanded = Object.values(expandedSettingsSections).every(Boolean);
+  const toggleAllSettingsSections = () => {
+    const next = !areAllSettingsExpanded;
+    setExpandedSettingsSections({
+      qris: next,
+      email: next,
+      whatsapp: next,
+      staff: next,
+    });
+  };
 
   const [orderToVoid, setOrderToVoid] = useState<{ id: string; orderNumber: string } | null>(null);
   const [toastMsg, setToastMsg] = useState<string | null>(null);
@@ -607,7 +649,130 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
     }
   };
 
-  // Stats calculation
+  const toLocalDateInput = (d: Date) => {
+    const y = d.getFullYear();
+    const m = String(d.getMonth() + 1).padStart(2, '0');
+    const day = String(d.getDate()).padStart(2, '0');
+    return `${y}-${m}-${day}`;
+  };
+
+  const parseLocalDateStartMs = (ymd: string): number => {
+    const [y, m, day] = ymd.split('-').map(Number);
+    if (!y || !m || !day) return 0;
+    return new Date(y, m - 1, day, 0, 0, 0, 0).getTime();
+  };
+
+  const parseLocalDateEndMs = (ymd: string): number => {
+    const [y, m, day] = ymd.split('-').map(Number);
+    if (!y || !m || !day) return Date.now();
+    return new Date(y, m - 1, day, 23, 59, 59, 999).getTime();
+  };
+
+  const formatShortDateId = (ms: number) =>
+    new Date(ms).toLocaleDateString('id-ID', {
+      day: 'numeric',
+      month: 'short',
+      year: 'numeric',
+    });
+
+  // Active report date window based on selected preset or custom start/end dates
+  const activeReportDateRange = useMemo(() => {
+    const now = new Date();
+    const todayYmd = toLocalDateInput(now);
+    const todayEnd = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 23, 59, 59, 999);
+
+    if (chartPeriod === 'hari_ini') {
+      const start = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 0, 0, 0, 0);
+      return {
+        startMs: start.getTime(),
+        endMs: todayEnd.getTime(),
+        startYmd: todayYmd,
+        endYmd: todayYmd,
+        label: `Hari Ini (${formatShortDateId(start.getTime())})`,
+        shortLabel: 'Hari Ini',
+      };
+    }
+
+    if (chartPeriod === 'harian') {
+      const start = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 6, 0, 0, 0, 0);
+      return {
+        startMs: start.getTime(),
+        endMs: todayEnd.getTime(),
+        startYmd: toLocalDateInput(start),
+        endYmd: todayYmd,
+        label: `7 Hari Terakhir (${formatShortDateId(start.getTime())} – ${formatShortDateId(todayEnd.getTime())})`,
+        shortLabel: '7 Hari Terakhir',
+      };
+    }
+
+    if (chartPeriod === 'mingguan') {
+      const start = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 27, 0, 0, 0, 0);
+      return {
+        startMs: start.getTime(),
+        endMs: todayEnd.getTime(),
+        startYmd: toLocalDateInput(start),
+        endYmd: todayYmd,
+        label: `4 Minggu Terakhir (${formatShortDateId(start.getTime())} – ${formatShortDateId(todayEnd.getTime())})`,
+        shortLabel: '4 Minggu Terakhir',
+      };
+    }
+
+    if (chartPeriod === 'bulanan') {
+      const start = new Date(now.getFullYear(), now.getMonth() - 5, 1, 0, 0, 0, 0);
+      return {
+        startMs: start.getTime(),
+        endMs: todayEnd.getTime(),
+        startYmd: toLocalDateInput(start),
+        endYmd: todayYmd,
+        label: `6 Bulan Terakhir (${formatShortDateId(start.getTime())} – ${formatShortDateId(todayEnd.getTime())})`,
+        shortLabel: '6 Bulan Terakhir',
+      };
+    }
+
+    if (chartPeriod === 'semua') {
+      return {
+        startMs: null as number | null,
+        endMs: null as number | null,
+        startYmd: 'semua',
+        endYmd: todayYmd,
+        label: 'Semua Periode Waktu',
+        shortLabel: 'Semua Waktu',
+      };
+    }
+
+    // Custom date range
+    const safeStart = customStartDate || todayYmd;
+    const safeEnd = customEndDate || safeStart;
+    const orderedStart = safeStart <= safeEnd ? safeStart : safeEnd;
+    const orderedEnd = safeStart <= safeEnd ? safeEnd : safeStart;
+    const startMs = parseLocalDateStartMs(orderedStart);
+    const endMs = parseLocalDateEndMs(orderedEnd);
+    const sameDay = orderedStart === orderedEnd;
+    return {
+      startMs,
+      endMs,
+      startYmd: orderedStart,
+      endYmd: orderedEnd,
+      label: sameDay
+        ? `Tanggal ${formatShortDateId(startMs)}`
+        : `${formatShortDateId(startMs)} – ${formatShortDateId(endMs)}`,
+      shortLabel: sameDay
+        ? formatShortDateId(startMs)
+        : `${new Date(startMs).toLocaleDateString('id-ID', { day: 'numeric', month: 'short' })} – ${new Date(endMs).toLocaleDateString('id-ID', { day: 'numeric', month: 'short' })}`,
+    };
+  }, [chartPeriod, customStartDate, customEndDate]);
+
+  const handleSelectReportPeriod = (nextPeriod: ReportPeriod) => {
+    setChartPeriod(nextPeriod);
+    if (nextPeriod === 'custom') {
+      if (activeReportDateRange.startYmd !== 'semua') {
+        setCustomStartDate(activeReportDateRange.startYmd);
+        setCustomEndDate(activeReportDateRange.endYmd);
+      }
+    }
+  };
+
+  // All-time stats (for global queue/tab badges)
   const stats = useMemo(() => {
     const totalSemuaPesanan = orders.length;
     const lunasOrders = orders.filter((o) => o.isPaid || o.status === 'lunas');
@@ -639,23 +804,86 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
     };
   }, [orders]);
 
+  // Filtered paid orders matching selected date range
+  const filteredReportLunasOrders = useMemo(() => {
+    const lunasOrders = orders.filter((o) => o.isPaid || o.status === 'lunas');
+    if (activeReportDateRange.startMs === null && activeReportDateRange.endMs === null) {
+      return lunasOrders;
+    }
+    return lunasOrders.filter((o) => {
+      const ts = Number(o.timestamp) || 0;
+      if (activeReportDateRange.startMs !== null && ts < activeReportDateRange.startMs) return false;
+      if (activeReportDateRange.endMs !== null && ts > activeReportDateRange.endMs) return false;
+      return true;
+    });
+  }, [orders, activeReportDateRange]);
+
+  // Stats scoped to the active report date filter
+  const reportStats = useMemo(() => {
+    const totalOmzet = filteredReportLunasOrders.reduce((sum, o) => sum + o.total, 0);
+    const qrisOrders = filteredReportLunasOrders.filter((o) =>
+      o.paymentMethod?.toLowerCase().includes('qris')
+    );
+    const tunaiOrders = filteredReportLunasOrders.filter(
+      (o) => !o.paymentMethod?.toLowerCase().includes('qris')
+    );
+    const omzetQris = qrisOrders.reduce((sum, o) => sum + o.total, 0);
+    const omzetTunai = tunaiOrders.reduce((sum, o) => sum + o.total, 0);
+    const lunasCount = filteredReportLunasOrders.length;
+    const avgTicket = lunasCount > 0 ? Math.round(totalOmzet / lunasCount) : 0;
+
+    return {
+      lunasCount,
+      totalOmzet,
+      omzetQris,
+      omzetTunai,
+      avgTicket,
+    };
+  }, [filteredReportLunasOrders]);
+
+  const displayKpiStats = activeTab === 'laporan' ? reportStats : stats;
+
   // Dynamic Chart & Period Aggregation
   const chartData = useMemo(() => {
-    const lunasOrders = orders.filter((o) => o.isPaid || o.status === 'lunas');
     const now = new Date();
 
+    const buildIntradayBuckets = (dayStartMs: number) => {
+      const blocks = [
+        { label: '00–06', startH: 0, endH: 6 },
+        { label: '06–11', startH: 6, endH: 11 },
+        { label: '11–15', startH: 11, endH: 15 },
+        { label: '15–18', startH: 15, endH: 18 },
+        { label: '18–22', startH: 18, endH: 22 },
+        { label: '22–24', startH: 22, endH: 24 },
+      ];
+      const base = new Date(dayStartMs);
+      return blocks.map((b) => {
+        const bStart = new Date(base.getFullYear(), base.getMonth(), base.getDate(), b.startH, 0, 0, 0).getTime();
+        const bEnd = new Date(base.getFullYear(), base.getMonth(), base.getDate(), b.endH, 0, 0, 0).getTime() - 1;
+        const bucketOrders = filteredReportLunasOrders.filter((o) => o.timestamp >= bStart && o.timestamp <= bEnd);
+        return {
+          label: `Jam ${b.label}`,
+          dateStr: b.label,
+          revenue: bucketOrders.reduce((s, o) => s + o.total, 0),
+          orderCount: bucketOrders.length,
+        };
+      });
+    };
+
+    if (chartPeriod === 'hari_ini') {
+      const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 0, 0, 0, 0).getTime();
+      return buildIntradayBuckets(todayStart);
+    }
+
     if (chartPeriod === 'harian') {
-      // 7 Hari Terakhir
       const days = ['Min', 'Sen', 'Sel', 'Rab', 'Kam', 'Jum', 'Sab'];
       const result: { label: string; dateStr: string; revenue: number; orderCount: number }[] = [];
-
       for (let i = 6; i >= 0; i--) {
         const d = new Date(now);
         d.setDate(d.getDate() - i);
         const dayLabel = days[d.getDay()];
         const dateStr = d.toLocaleDateString('id-ID', { day: 'numeric', month: 'short' });
-
-        const dayOrders = lunasOrders.filter((o) => {
+        const dayOrders = filteredReportLunasOrders.filter((o) => {
           const od = new Date(o.timestamp);
           return (
             od.getFullYear() === d.getFullYear() &&
@@ -663,7 +891,6 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
             od.getDate() === d.getDate()
           );
         });
-
         result.push({
           label: `${dayLabel} (${dateStr})`,
           dateStr,
@@ -672,8 +899,9 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
         });
       }
       return result;
-    } else if (chartPeriod === 'mingguan') {
-      // 4 Minggu Terakhir (rentang 7 hari per minggu)
+    }
+
+    if (chartPeriod === 'mingguan') {
       const result: { label: string; dateStr: string; revenue: number; orderCount: number }[] = [];
       for (let w = 3; w >= 0; w--) {
         const endDate = new Date(now);
@@ -684,7 +912,7 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
         startDate.setHours(0, 0, 0, 0);
         startDate.setDate(startDate.getDate() - 6);
 
-        const weekOrders = lunasOrders.filter((o) => {
+        const weekOrders = filteredReportLunasOrders.filter((o) => {
           const od = new Date(o.timestamp);
           return od >= startDate && od <= endDate;
         });
@@ -700,19 +928,18 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
         });
       }
       return result;
-    } else {
-      // 6 Bulan Terakhir
+    }
+
+    if (chartPeriod === 'bulanan') {
       const result: { label: string; dateStr: string; revenue: number; orderCount: number }[] = [];
       for (let m = 5; m >= 0; m--) {
         const d = new Date(now.getFullYear(), now.getMonth() - m, 1);
         const monthShort = d.toLocaleDateString('id-ID', { month: 'short' });
         const monthYear = d.toLocaleDateString('id-ID', { month: 'short', year: 'numeric' });
-
-        const monthOrders = lunasOrders.filter((o) => {
+        const monthOrders = filteredReportLunasOrders.filter((o) => {
           const od = new Date(o.timestamp);
           return od.getFullYear() === d.getFullYear() && od.getMonth() === d.getMonth();
         });
-
         result.push({
           label: monthShort,
           dateStr: monthYear,
@@ -722,18 +949,128 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
       }
       return result;
     }
-  }, [orders, chartPeriod]);
+
+    if (chartPeriod === 'semua') {
+      const timestamps = filteredReportLunasOrders.map((o) => o.timestamp).filter((t) => Number.isFinite(t));
+      const minTs = timestamps.length > 0 ? Math.min(...timestamps) : now.getTime();
+      const minDate = new Date(minTs);
+      const startMonth = new Date(minDate.getFullYear(), minDate.getMonth(), 1);
+      const endMonth = new Date(now.getFullYear(), now.getMonth(), 1);
+      const monthsDiff =
+        (endMonth.getFullYear() - startMonth.getFullYear()) * 12 +
+        (endMonth.getMonth() - startMonth.getMonth()) +
+        1;
+      const totalMonths = Math.min(12, Math.max(3, monthsDiff));
+      const result: { label: string; dateStr: string; revenue: number; orderCount: number }[] = [];
+      for (let m = totalMonths - 1; m >= 0; m--) {
+        const d = new Date(now.getFullYear(), now.getMonth() - m, 1);
+        const monthYear = d.toLocaleDateString('id-ID', { month: 'short', year: '2-digit' });
+        const monthOrders = filteredReportLunasOrders.filter((o) => {
+          const od = new Date(o.timestamp);
+          return od.getFullYear() === d.getFullYear() && od.getMonth() === d.getMonth();
+        });
+        result.push({
+          label: d.toLocaleDateString('id-ID', { month: 'long', year: 'numeric' }),
+          dateStr: monthYear,
+          revenue: monthOrders.reduce((s, o) => s + o.total, 0),
+          orderCount: monthOrders.length,
+        });
+      }
+      return result;
+    }
+
+    // Custom date range: dynamically bucket by intraday, daily, weekly, or monthly
+    const startMs = activeReportDateRange.startMs ?? now.getTime();
+    const endMs = activeReportDateRange.endMs ?? now.getTime();
+    const spanDays = Math.max(1, Math.round((endMs - startMs) / (1000 * 60 * 60 * 24)));
+
+    if (spanDays === 1) {
+      return buildIntradayBuckets(startMs);
+    }
+
+    if (spanDays <= 31) {
+      const result: { label: string; dateStr: string; revenue: number; orderCount: number }[] = [];
+      const cursor = new Date(startMs);
+      cursor.setHours(0, 0, 0, 0);
+      while (cursor.getTime() <= endMs) {
+        const y = cursor.getFullYear();
+        const mo = cursor.getMonth();
+        const da = cursor.getDate();
+        const dateStr = cursor.toLocaleDateString('id-ID', { day: 'numeric', month: 'short' });
+        const dayOrders = filteredReportLunasOrders.filter((o) => {
+          const od = new Date(o.timestamp);
+          return od.getFullYear() === y && od.getMonth() === mo && od.getDate() === da;
+        });
+        result.push({
+          label: cursor.toLocaleDateString('id-ID', { weekday: 'short', day: 'numeric', month: 'short' }),
+          dateStr,
+          revenue: dayOrders.reduce((s, o) => s + o.total, 0),
+          orderCount: dayOrders.length,
+        });
+        cursor.setDate(cursor.getDate() + 1);
+      }
+      return result;
+    }
+
+    if (spanDays <= 180) {
+      const result: { label: string; dateStr: string; revenue: number; orderCount: number }[] = [];
+      let wStart = startMs;
+      let idx = 1;
+      while (wStart <= endMs) {
+        const wEndDate = new Date(wStart);
+        wEndDate.setDate(wEndDate.getDate() + 6);
+        wEndDate.setHours(23, 59, 59, 999);
+        const wEnd = Math.min(endMs, wEndDate.getTime());
+        const weekOrders = filteredReportLunasOrders.filter((o) => o.timestamp >= wStart && o.timestamp <= wEnd);
+        const sLabel = new Date(wStart).toLocaleDateString('id-ID', { day: '2-digit', month: 'short' });
+        const eLabel = new Date(wEnd).toLocaleDateString('id-ID', { day: '2-digit', month: 'short' });
+        result.push({
+          label: `Minggu ${idx}`,
+          dateStr: `${sLabel} - ${eLabel}`,
+          revenue: weekOrders.reduce((s, o) => s + o.total, 0),
+          orderCount: weekOrders.length,
+        });
+        idx += 1;
+        const nextStart = new Date(wEnd);
+        nextStart.setDate(nextStart.getDate() + 1);
+        nextStart.setHours(0, 0, 0, 0);
+        wStart = nextStart.getTime();
+      }
+      return result;
+    }
+
+    // > 180 days: monthly buckets
+    const result: { label: string; dateStr: string; revenue: number; orderCount: number }[] = [];
+    const sDate = new Date(startMs);
+    const eDate = new Date(endMs);
+    const cursor = new Date(sDate.getFullYear(), sDate.getMonth(), 1);
+    while (cursor <= eDate) {
+      const y = cursor.getFullYear();
+      const mo = cursor.getMonth();
+      const monthOrders = filteredReportLunasOrders.filter((o) => {
+        const od = new Date(o.timestamp);
+        return od.getFullYear() === y && od.getMonth() === mo;
+      });
+      result.push({
+        label: cursor.toLocaleDateString('id-ID', { month: 'long', year: 'numeric' }),
+        dateStr: cursor.toLocaleDateString('id-ID', { month: 'short', year: '2-digit' }),
+        revenue: monthOrders.reduce((s, o) => s + o.total, 0),
+        orderCount: monthOrders.length,
+      });
+      cursor.setMonth(cursor.getMonth() + 1);
+    }
+    return result;
+  }, [filteredReportLunasOrders, chartPeriod, activeReportDateRange]);
 
   const maxChartRevenue = useMemo(() => {
     return Math.max(...chartData.map((d) => d.revenue), 100000);
   }, [chartData]);
 
-  // Best Selling Menu Items Aggregation
+  // Best Selling Menu Items Aggregation (scoped to active report period)
   const topSellingMenus = useMemo(() => {
-    const lunasOrders = orders.filter((o) => o.isPaid || o.status === 'lunas');
     const counts: Record<string, { name: string; quantity: number; revenue: number; category: string }> = {};
 
-    lunasOrders.forEach((o) => {
+    filteredReportLunasOrders.forEach((o) => {
       o.items.forEach((it) => {
         const id = it.menu.id;
         if (!counts[id]) {
@@ -752,29 +1089,28 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
     const arr = Object.values(counts);
     arr.sort((a, b) => b.quantity - a.quantity);
     return arr.slice(0, 5);
-  }, [orders]);
+  }, [filteredReportLunasOrders]);
 
-  // Export CSV Excel function
+  // Export CSV Excel function (scoped to active report date filter)
   const handleExportCSV = () => {
-    const lunasOrders = orders.filter((o) => o.isPaid || o.status === 'lunas');
     const headers = [
       'No Tiket',
       'Nomor Meja',
       'Nama Pemesan',
       'Email Pemesan',
-      'Waktu',
+      'Tanggal & Waktu',
       'Metode Bayar',
       'Item Dipesan',
       'Total (IDR)',
       'Catatan Khusus',
     ];
 
-    const rows = lunasOrders.map((o) => [
+    const rows = filteredReportLunasOrders.map((o) => [
       o.orderNumber,
       o.tableNumber,
       `"${o.customerName.replace(/"/g, '""')}"`,
       `"${(o.customerEmail || '-').replace(/"/g, '""')}"`,
-      `"${o.time || new Date(o.timestamp).toLocaleString('id-ID')}"`,
+      `"${new Date(o.timestamp).toLocaleString('id-ID')}"`,
       o.paymentMethod,
       `"${o.items.map((it) => `${it.quantity}x ${it.menu.name}`).join('; ')}"`,
       o.total,
@@ -786,26 +1122,26 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
     link.href = url;
-    link.setAttribute(
-      'download',
-      `Laporan_Finansial_Legend_Resto_${new Date().toISOString().slice(0, 10)}.csv`
-    );
+    const rangeSlug =
+      activeReportDateRange.startYmd === 'semua'
+        ? `Semua_sd_${activeReportDateRange.endYmd}`
+        : `${activeReportDateRange.startYmd}_sd_${activeReportDateRange.endYmd}`;
+    link.setAttribute('download', `Laporan_Finansial_Legend_Resto_${rangeSlug}.csv`);
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
-    showNotification('Laporan finansial (.CSV Excel) berhasil diunduh!');
+    showNotification(`Laporan periode ${activeReportDateRange.shortLabel} (.CSV) berhasil diunduh!`);
   };
 
-  // Export Printable PDF Report
+  // Export Printable PDF Report (scoped to active report date filter)
   const handlePrintFinancialReport = () => {
-    const lunasOrders = orders.filter((o) => o.isPaid || o.status === 'lunas');
-    const rowsHtml = lunasOrders
+    const rowsHtml = filteredReportLunasOrders
       .map(
         (o) => `
         <tr style="border-bottom: 1px solid #ddd;">
           <td style="padding: 8px; font-weight: bold;">${o.orderNumber}</td>
           <td style="padding: 8px;">${o.tableNumber} - ${o.customerName}</td>
-          <td style="padding: 8px;">${o.time}</td>
+          <td style="padding: 8px;">${new Date(o.timestamp).toLocaleString('id-ID', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' })}</td>
           <td style="padding: 8px;">${o.items.map((i) => `${i.quantity}x ${i.menu.name}`).join(', ')}</td>
           <td style="padding: 8px;">${o.paymentMethod}</td>
           <td style="padding: 8px; font-weight: bold; text-align: right;">${formatRupiah(o.total)}</td>
@@ -820,25 +1156,26 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
           <h2 style="margin: 0; font-size: 22px; text-transform: uppercase;">${RESTO_INFO.name}</h2>
           <p style="margin: 2px 0; font-size: 13px; color: #555;">LAPORAN FINANSIAL &amp; REKAP OMZET OWNER</p>
           <p style="margin: 2px 0; font-size: 11px; color: #555;">${RESTO_INFO.address} · Telp: ${RESTO_INFO.phone} · IG: ${RESTO_INFO.instagram}</p>
-          <p style="margin: 2px 0; font-size: 11px; color: #777;">Dicetak pada: ${new Date().toLocaleString('id-ID')} | Total Transaksi: ${lunasOrders.length} Pesanan</p>
+          <p style="margin: 4px 0 2px; font-size: 12px; font-weight: bold; color: #111;">Periode Laporan: ${activeReportDateRange.label}</p>
+          <p style="margin: 2px 0; font-size: 11px; color: #777;">Dicetak pada: ${new Date().toLocaleString('id-ID')} | Total Transaksi: ${filteredReportLunasOrders.length} Pesanan</p>
         </div>
 
         <div style="display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; margin-bottom: 20px;">
           <div style="border: 1px solid #ccc; border-radius: 8px; padding: 10px;">
             <div style="font-size: 11px; color: #666;">TOTAL OMZET</div>
-            <div style="font-size: 16px; font-weight: bold;">${formatRupiah(stats.totalOmzet)}</div>
+            <div style="font-size: 16px; font-weight: bold;">${formatRupiah(reportStats.totalOmzet)}</div>
           </div>
           <div style="border: 1px solid #ccc; border-radius: 8px; padding: 10px;">
             <div style="font-size: 11px; color: #666;">OMZET QRIS ONLINE</div>
-            <div style="font-size: 16px; font-weight: bold;">${formatRupiah(stats.omzetQris)}</div>
+            <div style="font-size: 16px; font-weight: bold;">${formatRupiah(reportStats.omzetQris)}</div>
           </div>
           <div style="border: 1px solid #ccc; border-radius: 8px; padding: 10px;">
             <div style="font-size: 11px; color: #666;">KASIR TUNAI</div>
-            <div style="font-size: 16px; font-weight: bold;">${formatRupiah(stats.omzetTunai)}</div>
+            <div style="font-size: 16px; font-weight: bold;">${formatRupiah(reportStats.omzetTunai)}</div>
           </div>
           <div style="border: 1px solid #ccc; border-radius: 8px; padding: 10px;">
             <div style="font-size: 11px; color: #666;">RATA-RATA TIKET (AOV)</div>
-            <div style="font-size: 16px; font-weight: bold;">${formatRupiah(stats.avgTicket)}</div>
+            <div style="font-size: 16px; font-weight: bold;">${formatRupiah(reportStats.avgTicket)}</div>
           </div>
         </div>
 
@@ -848,14 +1185,14 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
             <tr style="background: #f3f4f6; border-bottom: 2px solid #999;">
               <th style="padding: 8px;">No Tiket</th>
               <th style="padding: 8px;">Meja & Tamu</th>
-              <th style="padding: 8px;">Waktu</th>
+              <th style="padding: 8px;">Tanggal & Waktu</th>
               <th style="padding: 8px;">Item Menu</th>
               <th style="padding: 8px;">Metode Bayar</th>
               <th style="padding: 8px; text-align: right;">Total Tagihan</th>
             </tr>
           </thead>
           <tbody>
-            ${rowsHtml}
+            ${rowsHtml || '<tr><td colspan="6" style="padding: 16px; text-align: center; color: #777;">Tidak ada transaksi lunas pada periode tanggal ini.</td></tr>'}
           </tbody>
         </table>
 
@@ -867,7 +1204,7 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
       </div>
     `;
 
-    printHtmlContent('Laporan Finansial Owner - Legend Resto', fullDoc);
+    printHtmlContent(`Laporan Finansial (${activeReportDateRange.shortLabel}) - Legend Resto`, fullDoc);
   };
 
   // Filtered menu for Menu Manager tab
@@ -1014,7 +1351,7 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
                 Total Omzet Resto
               </span>
               <span className={`text-sm sm:text-base font-black font-mono tabular-nums ${isDark ? 'text-amber-400' : 'text-amber-700'}`}>
-                {formatRupiah(stats.totalOmzet)}
+                {formatRupiah(displayKpiStats.totalOmzet)}
               </span>
             </div>
           </div>
@@ -1032,7 +1369,7 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
                 QRIS Terverifikasi
               </span>
               <span className={`text-sm sm:text-base font-black font-mono tabular-nums ${isDark ? 'text-emerald-400' : 'text-emerald-700'}`}>
-                {formatRupiah(stats.omzetQris)}
+                {formatRupiah(displayKpiStats.omzetQris)}
               </span>
             </div>
           </div>
@@ -1050,7 +1387,7 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
                 Kasir Tunai
               </span>
               <span className={`text-sm sm:text-base font-black font-mono tabular-nums ${isDark ? 'text-blue-400' : 'text-blue-700'}`}>
-                {formatRupiah(stats.omzetTunai)}
+                {formatRupiah(displayKpiStats.omzetTunai)}
               </span>
             </div>
           </div>
@@ -1089,7 +1426,7 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
                 </div>
               </div>
               <span className={`text-sm sm:text-base font-black font-mono tabular-nums ${isDark ? 'text-purple-400' : 'text-purple-700'}`}>
-                {formatRupiah(stats.avgTicket)}
+                {formatRupiah(displayKpiStats.avgTicket)}
               </span>
             </div>
           </div>
@@ -1100,7 +1437,7 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
           isDark ? 'border-neutral-800' : 'border-neutral-200'
         }`}>
           {[
-            { id: 'laporan', label: 'Laporan Finansial & Omzet', count: stats.lunasCount },
+            { id: 'laporan', label: 'Laporan Finansial & Omzet', count: reportStats.lunasCount },
             { id: 'menu', label: 'Manajemen Menu & Stok', count: menuCatalog.length },
             { id: 'qrcodes', label: 'Pusat Cetak 13 QR Meja', count: 13 },
             { id: 'antrean', label: 'Pantau Antrean & Void Tiket', count: orders.length },
@@ -1148,77 +1485,207 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
                 isDark ? 'bg-neutral-900 border-neutral-800' : 'bg-white border-neutral-200'
               }`}
             >
-              <div className={`flex flex-col lg:flex-row items-start lg:items-center justify-between gap-4 pb-4 border-b ${
+              <div className={`space-y-4 pb-4 border-b ${
                 isDark ? 'border-neutral-800' : 'border-neutral-200'
               }`}>
-                <div>
-                  <h3 className={`text-base sm:text-lg font-black font-serif ${isDark ? 'text-amber-400' : 'text-amber-800'}`}>
-                    Dashboard Finansial & Tren Pendapatan Resto
-                  </h3>
-                  <p className={`text-xs ${isDark ? 'text-neutral-400' : 'text-neutral-600'}`}>
-                    Visualisasi omzet harian, mingguan, bulanan serta ringkasan penjualan untuk laporan owner.
-                  </p>
-                </div>
-
-                <div className="flex flex-wrap items-center gap-2 w-full lg:w-auto">
-                  {/* Period Filter Toggle */}
-                  <div
-                    className={`flex items-center rounded-xl p-1 border text-xs ${
-                      isDark ? 'bg-neutral-800 border-neutral-700' : 'bg-neutral-100 border-neutral-300'
-                    }`}
-                  >
-                    {[
-                      { id: 'harian', label: '7 Hari' },
-                      { id: 'mingguan', label: '4 Minggu' },
-                      { id: 'bulanan', label: '6 Bulan' },
-                    ].map((p) => (
-                      <button
-                        key={p.id}
-                        type="button"
-                        onClick={() => setChartPeriod(p.id as any)}
-                        className={`px-3 py-1.5 rounded-lg font-bold transition-colors cursor-pointer ${
-                          chartPeriod === p.id
-                            ? 'bg-amber-500 text-neutral-950 shadow-xs'
-                            : isDark
-                            ? 'text-neutral-400 hover:text-amber-400'
-                            : 'text-neutral-600 hover:text-amber-800'
-                        }`}
-                      >
-                        {p.label}
-                      </button>
-                    ))}
+                <div className="flex flex-col lg:flex-row items-start lg:items-center justify-between gap-4">
+                  <div>
+                    <h3 className={`text-base sm:text-lg font-black font-serif ${isDark ? 'text-amber-400' : 'text-amber-800'}`}>
+                      Dashboard Finansial & Tren Pendapatan Resto
+                    </h3>
+                    <p className={`text-xs ${isDark ? 'text-neutral-400' : 'text-neutral-600'}`}>
+                      Default menampilkan 7 hari terakhir. Pilih rentang waktu atau atur tanggal sesuai kebutuhan owner.
+                    </p>
                   </div>
 
-                  {/* Export Excel / CSV Button */}
-                  <button
-                    type="button"
-                    onClick={handleExportCSV}
-                    className="px-3.5 py-2 bg-emerald-600 hover:bg-emerald-500 text-white rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 shadow-md active:scale-95 cursor-pointer"
-                    title="Unduh seluruh data transaksi dalam format file CSV / Excel"
-                  >
-                    <Download className="w-4 h-4" />
-                    <span>Ekspor CSV / Excel</span>
-                  </button>
+                  <div className="flex flex-wrap items-center gap-2 w-full lg:w-auto">
+                    {/* Export Excel / CSV Button */}
+                    <button
+                      type="button"
+                      onClick={handleExportCSV}
+                      className="px-3.5 py-2 bg-emerald-600 hover:bg-emerald-500 text-white rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 shadow-md active:scale-95 cursor-pointer"
+                      title="Unduh data transaksi sesuai filter periode dalam format file CSV / Excel"
+                    >
+                      <Download className="w-4 h-4" />
+                      <span>Ekspor CSV / Excel</span>
+                    </button>
 
-                  {/* Print / PDF Financial Report */}
-                  <button
-                    type="button"
-                    onClick={handlePrintFinancialReport}
-                    className="px-3.5 py-2 bg-amber-500 hover:bg-amber-400 text-neutral-950 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 shadow-md active:scale-95 cursor-pointer"
-                    title="Cetak format laporan resmi untuk owner"
-                  >
-                    <Printer className="w-4 h-4" />
-                    <span>Cetak PDF Laporan</span>
-                  </button>
+                    {/* Print / PDF Financial Report */}
+                    <button
+                      type="button"
+                      onClick={handlePrintFinancialReport}
+                      className="px-3.5 py-2 bg-amber-500 hover:bg-amber-400 text-neutral-950 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 shadow-md active:scale-95 cursor-pointer"
+                      title="Cetak laporan resmi sesuai filter periode untuk owner"
+                    >
+                      <Printer className="w-4 h-4" />
+                      <span>Cetak PDF Laporan</span>
+                    </button>
+                  </div>
+                </div>
+
+                {/* Period Presets & Custom Date Range Filter */}
+                <div className="space-y-2.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div
+                      className={`flex flex-wrap items-center gap-1 rounded-xl p-1 border text-xs ${
+                        isDark ? 'bg-neutral-800 border-neutral-700' : 'bg-neutral-100 border-neutral-300'
+                      }`}
+                    >
+                      {[
+                        { id: 'hari_ini', label: 'Hari Ini' },
+                        { id: 'harian', label: '7 Hari' },
+                        { id: 'mingguan', label: '4 Minggu' },
+                        { id: 'bulanan', label: '6 Bulan' },
+                        { id: 'semua', label: 'Semua' },
+                        { id: 'custom', label: 'Pilih Tanggal' },
+                      ].map((p) => (
+                        <button
+                          key={p.id}
+                          type="button"
+                          onClick={() => handleSelectReportPeriod(p.id as ReportPeriod)}
+                          className={`px-3 py-1.5 rounded-lg font-bold transition-colors cursor-pointer flex items-center gap-1.5 ${
+                            chartPeriod === p.id
+                              ? 'bg-amber-500 text-neutral-950 shadow-xs'
+                              : isDark
+                              ? 'text-neutral-400 hover:text-amber-400'
+                              : 'text-neutral-600 hover:text-amber-800'
+                          }`}
+                        >
+                          {p.id === 'custom' && <Calendar className="w-3.5 h-3.5" />}
+                          <span>{p.label}</span>
+                        </button>
+                      ))}
+                    </div>
+
+                    <div
+                      className={`text-[11px] font-medium px-3 py-1.5 rounded-xl border flex items-center gap-2 ${
+                        isDark
+                          ? 'bg-neutral-950/70 border-neutral-800 text-neutral-300'
+                          : 'bg-neutral-50 border-neutral-200 text-neutral-700'
+                      }`}
+                    >
+                      <Calendar className="w-3.5 h-3.5 text-amber-500 shrink-0" />
+                      <span>
+                        Periode: <strong className={isDark ? 'text-amber-400' : 'text-amber-800'}>{activeReportDateRange.label}</strong>
+                        {' · '}
+                        <span>{reportStats.lunasCount} Transaksi</span>
+                      </span>
+                    </div>
+                  </div>
+
+                  {/* Custom Date Range Picker Row */}
+                  {chartPeriod === 'custom' && (
+                    <div
+                      className={`p-3 rounded-2xl border flex flex-col sm:flex-row sm:items-end gap-3 ${
+                        isDark
+                          ? 'bg-neutral-950/70 border-amber-500/30'
+                          : 'bg-amber-50/60 border-amber-300'
+                      }`}
+                    >
+                      <div className="flex-1 min-w-[140px] space-y-1">
+                        <label
+                          htmlFor="report-start-date"
+                          className={`block text-[11px] font-bold uppercase tracking-wider ${
+                            isDark ? 'text-neutral-400' : 'text-neutral-700'
+                          }`}
+                        >
+                          Dari Tanggal
+                        </label>
+                        <input
+                          id="report-start-date"
+                          type="date"
+                          value={customStartDate}
+                          max={customEndDate || toLocalDateInput(new Date())}
+                          onChange={(e) => {
+                            if (e.target.value) setCustomStartDate(e.target.value);
+                          }}
+                          className={`w-full px-3 py-2 rounded-xl border text-xs font-semibold focus:outline-none focus:border-amber-500 ${
+                            isDark
+                              ? 'bg-neutral-900 border-neutral-700 text-neutral-100 [color-scheme:dark]'
+                              : 'bg-white border-neutral-300 text-neutral-900'
+                          }`}
+                        />
+                      </div>
+
+                      <div className="flex-1 min-w-[140px] space-y-1">
+                        <label
+                          htmlFor="report-end-date"
+                          className={`block text-[11px] font-bold uppercase tracking-wider ${
+                            isDark ? 'text-neutral-400' : 'text-neutral-700'
+                          }`}
+                        >
+                          Sampai Tanggal
+                        </label>
+                        <input
+                          id="report-end-date"
+                          type="date"
+                          value={customEndDate}
+                          min={customStartDate || undefined}
+                          max={toLocalDateInput(new Date())}
+                          onChange={(e) => {
+                            if (e.target.value) setCustomEndDate(e.target.value);
+                          }}
+                          className={`w-full px-3 py-2 rounded-xl border text-xs font-semibold focus:outline-none focus:border-amber-500 ${
+                            isDark
+                              ? 'bg-neutral-900 border-neutral-700 text-neutral-100 [color-scheme:dark]'
+                              : 'bg-white border-neutral-300 text-neutral-900'
+                          }`}
+                        />
+                      </div>
+
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const today = toLocalDateInput(new Date());
+                            setCustomStartDate(today);
+                            setCustomEndDate(today);
+                          }}
+                          className={`px-3 py-2 rounded-xl text-xs font-bold border transition-colors cursor-pointer ${
+                            isDark
+                              ? 'bg-neutral-800 hover:bg-neutral-700 border-neutral-700 text-neutral-200'
+                              : 'bg-white hover:bg-neutral-100 border-neutral-300 text-neutral-800'
+                          }`}
+                        >
+                          Hari Ini
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleSelectReportPeriod('harian')}
+                          className={`px-3 py-2 rounded-xl text-xs font-bold border transition-colors cursor-pointer ${
+                            isDark
+                              ? 'bg-amber-500/15 hover:bg-amber-500/25 border-amber-500/40 text-amber-400'
+                              : 'bg-amber-100 hover:bg-amber-200 border-amber-300 text-amber-900'
+                          }`}
+                        >
+                          Reset 7 Hari
+                        </button>
+                      </div>
+                    </div>
+                  )}
                 </div>
               </div>
 
               {/* Visual Interactive Bar Chart */}
               <div className="space-y-3 pt-2">
-                <div className="flex items-center justify-between text-xs">
+                <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
                   <span className={`font-bold flex items-center gap-1.5 ${isDark ? 'text-amber-400' : 'text-amber-800'}`}>
                     <BarChart3 className="w-4 h-4" />
-                    <span>Grafik Performa Penjualan ({chartPeriod === 'harian' ? 'Harian' : chartPeriod === 'mingguan' ? 'Mingguan' : 'Bulanan'})</span>
+                    <span>
+                      Grafik Performa Penjualan (
+                      {chartPeriod === 'hari_ini'
+                        ? 'Per Jam Hari Ini'
+                        : chartPeriod === 'harian'
+                        ? '7 Hari Terakhir'
+                        : chartPeriod === 'mingguan'
+                        ? '4 Minggu Terakhir'
+                        : chartPeriod === 'bulanan'
+                        ? '6 Bulan Terakhir'
+                        : chartPeriod === 'semua'
+                        ? 'Semua Bulan'
+                        : activeReportDateRange.shortLabel}
+                      )
+                    </span>
                   </span>
                   <span className={`text-[11px] ${isDark ? 'text-neutral-400' : 'text-neutral-600'}`}>
                     Puncak Tertinggi: <strong>{formatRupiah(maxChartRevenue)}</strong>
@@ -1226,41 +1693,73 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
                 </div>
 
                 <div
-                  className={`p-4 rounded-2xl border flex items-end gap-2 sm:gap-4 h-56 pt-8 pb-3 ${
+                  className={`p-4 rounded-2xl border h-60 pt-10 pb-3 overflow-x-auto no-scrollbar ${
                     isDark ? 'bg-neutral-950/60 border-neutral-800' : 'bg-neutral-50 border-neutral-200'
                   }`}
                 >
-                  {chartData.map((col, idx) => {
-                    const heightPercent = Math.max(12, Math.round((col.revenue / maxChartRevenue) * 100));
-                    return (
-                      <div key={idx} className="flex-1 flex flex-col items-center h-full justify-end group relative">
-                        {/* Hover Tooltip */}
-                        <div className="opacity-0 group-hover:opacity-100 transition-opacity absolute -top-12 z-20 pointer-events-none bg-neutral-900 border border-amber-500/50 text-white text-[10px] p-1.5 rounded-lg shadow-xl text-center whitespace-nowrap">
-                          <p className="font-bold text-amber-400">{formatRupiah(col.revenue)}</p>
-                          <p className="text-neutral-300">{col.orderCount} Tiket Transaksi</p>
-                        </div>
+                  <div
+                    className={`flex items-end gap-2 sm:gap-4 h-full ${
+                      chartData.length > 10 ? 'min-w-max' : 'w-full'
+                    }`}
+                  >
+                    {chartData.map((col, idx) => {
+                      const heightPercent =
+                        col.revenue > 0
+                          ? Math.max(14, Math.round((col.revenue / maxChartRevenue) * 100))
+                          : 4;
+                      return (
+                        <div
+                          key={`${col.label}-${idx}`}
+                          className={`${
+                            chartData.length > 10 ? 'w-11 shrink-0' : 'flex-1 min-w-0'
+                          } flex flex-col items-center h-full justify-end group relative`}
+                        >
+                          {/* Hover Tooltip */}
+                          <div className="opacity-0 group-hover:opacity-100 transition-opacity absolute -top-10 z-20 pointer-events-none bg-neutral-900 border border-amber-500/50 text-white text-[10px] p-1.5 rounded-lg shadow-xl text-center whitespace-nowrap">
+                            <p className="font-bold text-amber-400">{formatRupiah(col.revenue)}</p>
+                            <p className="text-neutral-300">
+                              {col.label} · {col.orderCount} Tiket
+                            </p>
+                          </div>
 
-                        {/* Bar */}
-                        <div className={`w-full max-w-[48px] rounded-t-xl overflow-hidden flex items-end ${
-                          isDark ? 'bg-neutral-800/80' : 'bg-neutral-200/70'
-                        }`}>
-                          <motion.div
-                            initial={{ height: 0 }}
-                            animate={{ height: `${heightPercent}%` }}
-                            transition={{ duration: 0.5, delay: idx * 0.05 }}
-                            className="w-full bg-gradient-to-t from-amber-600 via-amber-400 to-amber-300 rounded-t-xl hover:brightness-110 cursor-pointer shadow-sm"
-                          />
-                        </div>
+                          {/* Bar Track (flex-1 + h-full ensures percentage bar heights render properly) */}
+                          <div
+                            className={`flex-1 min-h-0 h-full w-full max-w-[48px] rounded-t-xl overflow-hidden flex items-end ${
+                              isDark ? 'bg-neutral-800/70' : 'bg-neutral-200/70'
+                            }`}
+                          >
+                            <motion.div
+                              initial={{ height: 0 }}
+                              animate={{ height: `${heightPercent}%` }}
+                              transition={{ duration: 0.45, delay: Math.min(idx * 0.03, 0.3) }}
+                              className={`w-full rounded-t-xl cursor-pointer transition-all ${
+                                col.revenue > 0
+                                  ? 'bg-gradient-to-t from-amber-600 via-amber-400 to-amber-300 hover:brightness-110 shadow-sm'
+                                  : isDark
+                                  ? 'bg-neutral-700/60'
+                                  : 'bg-neutral-300/80'
+                              }`}
+                            />
+                          </div>
 
-                        {/* Label */}
-                        <span className={`text-[10px] font-bold mt-2 truncate w-full text-center ${
-                          isDark ? 'text-neutral-400' : 'text-neutral-600'
-                        }`}>
-                          {col.dateStr}
-                        </span>
-                      </div>
-                    );
-                  })}
+                          {/* Label */}
+                          <span
+                            className={`text-[10px] font-bold mt-2 truncate w-full text-center ${
+                              col.revenue > 0
+                                ? isDark
+                                  ? 'text-amber-400'
+                                  : 'text-amber-800'
+                                : isDark
+                                ? 'text-neutral-400'
+                                : 'text-neutral-600'
+                            }`}
+                          >
+                            {col.dateStr}
+                          </span>
+                        </div>
+                      );
+                    })}
+                  </div>
                 </div>
               </div>
 
@@ -1339,14 +1838,14 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
                           <span>QRIS Online (BCA/GoPay/OVO/ShopeePay)</span>
                         </span>
                         <span className={`font-mono font-bold ${isDark ? 'text-emerald-400' : 'text-emerald-700'}`}>
-                          {formatRupiah(stats.omzetQris)} ({stats.totalOmzet > 0 ? Math.round((stats.omzetQris / stats.totalOmzet) * 100) : 0}%)
+                          {formatRupiah(reportStats.omzetQris)} ({reportStats.totalOmzet > 0 ? Math.round((reportStats.omzetQris / reportStats.totalOmzet) * 100) : 0}%)
                         </span>
                       </div>
                       <div className={`w-full rounded-full h-2 overflow-hidden ${isDark ? 'bg-neutral-800' : 'bg-neutral-200'}`}>
                         <div
                           className="bg-emerald-500 h-2 rounded-full"
                           style={{
-                            width: `${stats.totalOmzet > 0 ? Math.round((stats.omzetQris / stats.totalOmzet) * 100) : 50}%`,
+                            width: `${reportStats.totalOmzet > 0 ? Math.round((reportStats.omzetQris / reportStats.totalOmzet) * 100) : 50}%`,
                           }}
                         />
                       </div>
@@ -1359,14 +1858,14 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
                           <span>Bayar Langsung di Kasir (Tunai / EDC)</span>
                         </span>
                         <span className={`font-mono font-bold ${isDark ? 'text-blue-400' : 'text-blue-700'}`}>
-                          {formatRupiah(stats.omzetTunai)} ({stats.totalOmzet > 0 ? Math.round((stats.omzetTunai / stats.totalOmzet) * 100) : 0}%)
+                          {formatRupiah(reportStats.omzetTunai)} ({reportStats.totalOmzet > 0 ? Math.round((reportStats.omzetTunai / reportStats.totalOmzet) * 100) : 0}%)
                         </span>
                       </div>
                       <div className={`w-full rounded-full h-2 overflow-hidden ${isDark ? 'bg-neutral-800' : 'bg-neutral-200'}`}>
                         <div
                           className="bg-blue-500 h-2 rounded-full"
                           style={{
-                            width: `${stats.totalOmzet > 0 ? Math.round((stats.omzetTunai / stats.totalOmzet) * 100) : 50}%`,
+                            width: `${reportStats.totalOmzet > 0 ? Math.round((reportStats.omzetTunai / reportStats.totalOmzet) * 100) : 50}%`,
                           }}
                         />
                       </div>
@@ -1385,12 +1884,12 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
 
               {/* Transactions Audit Table */}
               <div className="pt-2 space-y-3">
-                <div className="flex items-center justify-between">
+                <div className="flex flex-wrap items-center justify-between gap-2">
                   <h4 className={`text-xs font-bold uppercase tracking-wider ${isDark ? 'text-neutral-400' : 'text-neutral-700'}`}>
-                    Rincian Audit Seluruh Transaksi Lunas
+                    Rincian Audit Transaksi Lunas ({activeReportDateRange.shortLabel})
                   </h4>
                   <span className="text-xs text-neutral-500 font-mono">
-                    Total: {orders.filter((o) => o.isPaid || o.status === 'lunas').length} Tiket
+                    Total: {filteredReportLunasOrders.length} Tiket
                   </span>
                 </div>
 
@@ -1405,7 +1904,7 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
                         <th className="p-3">No. Tiket</th>
                         <th className="p-3">Meja & Tamu</th>
                         <th className="p-3">Email Pemesan</th>
-                        <th className="p-3">Waktu</th>
+                        <th className="p-3">Tanggal & Waktu</th>
                         <th className="p-3">Item Pesanan</th>
                         <th className="p-3">Metode Bayar</th>
                         <th className="p-3 text-right">Total Tagihan</th>
@@ -1413,9 +1912,14 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
                       </tr>
                     </thead>
                     <tbody className={`divide-y ${isDark ? 'divide-neutral-700/50' : 'divide-neutral-200'}`}>
-                      {orders
-                        .filter((o) => o.isPaid || o.status === 'lunas')
-                        .map((o) => (
+                      {filteredReportLunasOrders.length === 0 ? (
+                        <tr>
+                          <td colSpan={8} className="p-6 text-center text-xs text-neutral-500">
+                            Belum ada transaksi lunas pada rentang tanggal yang dipilih.
+                          </td>
+                        </tr>
+                      ) : (
+                        filteredReportLunasOrders.map((o) => (
                           <tr
                             key={o.id}
                             className={`transition-colors ${
@@ -1430,7 +1934,12 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
                             <td className={`p-3 font-mono text-[11px] ${isDark ? 'text-neutral-400' : 'text-neutral-600'}`}>
                               {o.customerEmail || <span className="text-neutral-500">-</span>}
                             </td>
-                            <td className={`p-3 ${isDark ? 'text-neutral-400' : 'text-neutral-600'}`}>
+                            <td className={`p-3 whitespace-nowrap ${isDark ? 'text-neutral-400' : 'text-neutral-600'}`}>
+                              {new Date(o.timestamp).toLocaleDateString('id-ID', {
+                                day: '2-digit',
+                                month: 'short',
+                              })}{' '}
+                              ·{' '}
                               {new Date(o.timestamp).toLocaleTimeString('id-ID', {
                                 hour: '2-digit',
                                 minute: '2-digit',
@@ -1478,7 +1987,8 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
                               </span>
                             </td>
                           </tr>
-                        ))}
+                        ))
+                      )}
                     </tbody>
                   </table>
                 </div>
@@ -1802,147 +2312,237 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
           </div>
         )}
 
-        {/* TAB 5: PENGATURAN KREDENSIAL, QRIS RESTO & ZONA RESET */}
+        {/* TAB 5: PENGATURAN KREDENSIAL, QRIS RESTO & INTEGRASI */}
         {activeTab === 'pengaturan' && (
-          <div className="max-w-3xl mx-auto space-y-5">
+          <div className="max-w-3xl mx-auto space-y-4">
             <div
-              className={`border rounded-3xl p-6 shadow-sm space-y-6 ${
+              className={`border rounded-3xl p-4 sm:p-6 shadow-sm space-y-3.5 ${
                 isDark ? 'bg-neutral-900 border-neutral-800' : 'bg-white border-neutral-200'
               }`}
             >
-              <div className={`flex items-center gap-3 pb-3 border-b ${isDark ? 'border-neutral-700/50' : 'border-neutral-200'}`}>
-                <div className="w-10 h-10 rounded-2xl bg-amber-500/15 border border-amber-500/30 text-amber-500 flex items-center justify-center">
-                  <Settings className="w-5 h-5" />
-                </div>
-                <div>
-                  <h3 className={`text-base font-black font-serif ${isDark ? 'text-amber-400' : 'text-amber-800'}`}>
-                    Pengaturan Toko, Gambar QRIS & Kredensial Staf
-                  </h3>
-                  <p className={`text-xs ${isDark ? 'text-neutral-400' : 'text-neutral-600'}`}>
-                    Upload foto QRIS asli restoran, atur nama pengguna dan kata sandi Super Admin & Kasir.
-                  </p>
-                </div>
-              </div>
-
-              {/* QRIS Upload Section */}
-              <div
-                className={`p-4 border rounded-2xl space-y-3 ${
-                  isDark ? 'bg-neutral-800/60 border-neutral-700' : 'bg-neutral-50 border-neutral-200'
-                }`}
-              >
-                <div className={`flex items-center justify-between pb-2 border-b ${isDark ? 'border-neutral-700/50' : 'border-neutral-200'}`}>
-                  <div className={`flex items-center gap-2 font-bold text-xs uppercase tracking-wider ${
-                    isDark ? 'text-neutral-200' : 'text-neutral-900'
-                  }`}>
-                    <QrCode className="w-4 h-4 text-amber-500" />
-                    <span>Gambar Barcode QRIS Pembayaran Resto</span>
+              <div className={`flex flex-wrap items-center justify-between gap-3 pb-3 border-b ${isDark ? 'border-neutral-700/50' : 'border-neutral-200'}`}>
+                <div className="flex items-center gap-3 min-w-0">
+                  <div className="w-10 h-10 rounded-2xl bg-amber-500/15 border border-amber-500/30 text-amber-500 flex items-center justify-center shrink-0">
+                    <Settings className="w-5 h-5" />
                   </div>
-                  {customQrisImage && (
-                    <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full border ${
-                      isDark
-                        ? 'text-emerald-400 bg-emerald-500/20 border-emerald-500/30'
-                        : 'text-emerald-800 bg-emerald-100 border-emerald-300'
-                    }`}>
-                      QRIS Asli Aktif ✓
-                    </span>
-                  )}
-                </div>
-
-                <p className={`text-xs ${isDark ? 'text-neutral-400' : 'text-neutral-600'}`}>
-                  Unggah barcode QRIS asli restoran Anda (BCA, Mandiri, GoPay, OVO, DANA, ShopeePay, dll). Tamu akan melihat barcode ini di modal checkout saat memilih bayar QRIS.
-                </p>
-
-                <div className="flex flex-col sm:flex-row items-center gap-4 pt-1">
-                  <div
-                    ref={adminQrisWrapperRef}
-                    className="w-36 h-36 rounded-2xl border-2 border-dashed border-amber-500/50 p-2 flex items-center justify-center shrink-0 overflow-hidden shadow-inner bg-white"
-                  >
-                    {customQrisImage ? (
-                      <img src={customQrisImage} alt="QRIS Resto" className="w-full h-full object-contain rounded-xl" />
-                    ) : (
-                      <QRCodeSVG
-                        value={RESTO_INFO.staticQrisPayload}
-                        size={120}
-                        level="M"
-                        includeMargin={false}
-                        bgColor="#ffffff"
-                        fgColor="#000000"
-                      />
-                    )}
-                  </div>
-
-                  <div className="space-y-2 text-xs flex-1">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <label className="inline-flex items-center gap-2 px-4 py-2 bg-amber-500 hover:bg-amber-400 text-neutral-950 font-bold rounded-xl cursor-pointer transition-colors shadow-sm">
-                        <Upload className="w-4 h-4" />
-                        <span>{customQrisImage ? 'Ganti Foto QRIS Asli' : 'Upload Foto QRIS Asli Toko'}</span>
-                        <input type="file" accept="image/*" onChange={handleUploadQris} className="hidden" />
-                      </label>
-
-                      <button
-                        type="button"
-                        disabled={isDownloadingAdminQris}
-                        onClick={handleDownloadAdminQris}
-                        className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl font-bold border text-xs transition-colors cursor-pointer ${
-                          isDark
-                            ? 'bg-neutral-800 hover:bg-neutral-700 text-amber-300 border-amber-500/40'
-                            : 'bg-white hover:bg-amber-50 text-amber-800 border-amber-400'
-                        }`}
-                      >
-                        <Download className="w-4 h-4" />
-                        <span>{isDownloadingAdminQris ? 'Menyiapkan PNG...' : 'Unduh QRIS Statis (PNG)'}</span>
-                      </button>
-                    </div>
-
-                    {customQrisImage && (
-                      <button
-                        type="button"
-                        onClick={handleResetQris}
-                        className={`block px-3 py-1.5 rounded-xl font-semibold border text-[11px] cursor-pointer ${
-                          isDark
-                            ? 'bg-neutral-800 hover:bg-neutral-700 text-rose-400 border-neutral-700'
-                            : 'bg-rose-50 hover:bg-rose-100 text-rose-700 border-rose-300'
-                        }`}
-                      >
-                        Reset ke QRIS Bawaan Resto
-                      </button>
-                    )}
-                    <p className={`text-[10px] leading-tight ${isDark ? 'text-neutral-400' : 'text-neutral-600'}`}>
-                      Format: PNG / JPG / JPEG (Maks. 5MB). Otomatis disinkronkan ke seluruh tablet dan smartphone pelanggan.
+                  <div className="min-w-0">
+                    <h3 className={`text-sm sm:text-base font-black font-serif ${isDark ? 'text-amber-400' : 'text-amber-800'}`}>
+                      Pengaturan Toko, QRIS &amp; Kredensial Staf
+                    </h3>
+                    <p className={`text-xs ${isDark ? 'text-neutral-400' : 'text-neutral-600'}`}>
+                      Klik bagian di bawah untuk membuka atau menutup pengaturan yang diperlukan.
                     </p>
                   </div>
                 </div>
+
+                <button
+                  type="button"
+                  onClick={toggleAllSettingsSections}
+                  className={`px-3 py-1.5 rounded-xl border text-[11px] font-bold transition-colors cursor-pointer shrink-0 flex items-center gap-1.5 ${
+                    isDark
+                      ? 'bg-neutral-800 hover:bg-neutral-700 text-neutral-200 border-neutral-700'
+                      : 'bg-neutral-100 hover:bg-neutral-200 text-neutral-800 border-neutral-300'
+                  }`}
+                >
+                  <ChevronDown
+                    className={`w-3.5 h-3.5 transition-transform duration-200 ${
+                      areAllSettingsExpanded ? 'rotate-180' : ''
+                    }`}
+                  />
+                  <span>{areAllSettingsExpanded ? 'Tutup Semua' : 'Buka Semua'}</span>
+                </button>
               </div>
 
-              {/* Google Apps Script Free E-Receipt Integration */}
+              {/* 1. QRIS Upload Section (Collapsible) */}
               <div
-                className={`p-4 border rounded-2xl space-y-3 ${
+                className={`border rounded-2xl overflow-hidden transition-colors ${
                   isDark ? 'bg-neutral-800/60 border-neutral-700' : 'bg-neutral-50 border-neutral-200'
                 }`}
               >
-                <div className={`flex flex-wrap items-center justify-between gap-2 pb-2 border-b ${
-                  isDark ? 'border-neutral-700/50' : 'border-neutral-200'
-                }`}>
-                  <div className={`flex items-center gap-2 font-bold text-xs uppercase tracking-wider ${
-                    isDark ? 'text-neutral-200' : 'text-neutral-900'
-                  }`}>
-                    <Mail className="w-4 h-4 text-amber-500" />
-                    <span>Kirim Struk ke Email Gratis (Google Apps Script)</span>
+                <button
+                  type="button"
+                  onClick={() => toggleSettingsSection('qris')}
+                  aria-expanded={expandedSettingsSections.qris}
+                  className="w-full p-4 flex items-center justify-between gap-3 text-left cursor-pointer hover:bg-amber-500/5 transition-colors"
+                >
+                  <div className="flex items-center gap-3 min-w-0">
+                    <div className={`w-9 h-9 rounded-xl border flex items-center justify-center shrink-0 ${
+                      isDark ? 'bg-amber-500/15 border-amber-500/30 text-amber-400' : 'bg-amber-100 border-amber-300 text-amber-800'
+                    }`}>
+                      <QrCode className="w-4 h-4" />
+                    </div>
+                    <div className="min-w-0">
+                      <div className={`font-bold text-xs uppercase tracking-wider truncate ${
+                        isDark ? 'text-neutral-100' : 'text-neutral-900'
+                      }`}>
+                        Gambar Barcode QRIS Resto
+                      </div>
+                      <p className={`text-[11px] truncate ${isDark ? 'text-neutral-400' : 'text-neutral-600'}`}>
+                        Upload foto QRIS asli toko atau unduh QRIS statis PNG
+                      </p>
+                    </div>
                   </div>
-                  <span
-                    className={`text-[10px] font-bold px-2 py-0.5 rounded-full border ${
-                      isValidAppsScriptUrl(receiptScriptUrl)
+                  <div className="flex items-center gap-2 shrink-0">
+                    <span className={`text-[10px] font-bold px-2.5 py-0.5 rounded-full border ${
+                      customQrisImage
                         ? isDark
                           ? 'text-emerald-400 bg-emerald-500/20 border-emerald-500/30'
                           : 'text-emerald-800 bg-emerald-100 border-emerald-300'
                         : isDark
-                        ? 'text-amber-400 bg-amber-500/15 border-amber-500/30'
-                        : 'text-amber-900 bg-amber-100 border-amber-300'
-                    }`}
-                  >
-                    {isValidAppsScriptUrl(receiptScriptUrl) ? 'Terhubung' : 'Belum Diatur'}
-                  </span>
-                </div>
+                        ? 'text-neutral-300 bg-neutral-700/60 border-neutral-600'
+                        : 'text-neutral-700 bg-neutral-200/70 border-neutral-300'
+                    }`}>
+                      {customQrisImage ? 'QRIS Asli Aktif ✓' : 'QRIS Bawaan'}
+                    </span>
+                    <ChevronDown
+                      className={`w-4 h-4 transition-transform duration-200 ${
+                        expandedSettingsSections.qris ? 'rotate-180 text-amber-500' : 'text-neutral-400'
+                      }`}
+                    />
+                  </div>
+                </button>
+
+                <AnimatePresence initial={false}>
+                  {expandedSettingsSections.qris && (
+                    <motion.div
+                      initial={{ height: 0, opacity: 0 }}
+                      animate={{ height: 'auto', opacity: 1 }}
+                      exit={{ height: 0, opacity: 0 }}
+                      transition={{ duration: 0.2 }}
+                      className="overflow-hidden"
+                    >
+                      <div className={`px-4 pb-4 pt-3 border-t space-y-3 ${isDark ? 'border-neutral-700/60' : 'border-neutral-200'}`}>
+                        <p className={`text-xs ${isDark ? 'text-neutral-400' : 'text-neutral-600'}`}>
+                          Unggah barcode QRIS asli restoran Anda (BCA, Mandiri, GoPay, OVO, DANA, ShopeePay, dll). Tamu akan melihat barcode ini di modal checkout saat memilih bayar QRIS.
+                        </p>
+
+                        <div className="flex flex-col sm:flex-row items-center gap-4 pt-1">
+                          <div
+                            ref={adminQrisWrapperRef}
+                            className="w-36 h-36 rounded-2xl border-2 border-dashed border-amber-500/50 p-2 flex items-center justify-center shrink-0 overflow-hidden shadow-inner bg-white"
+                          >
+                            {customQrisImage ? (
+                              <img src={customQrisImage} alt="QRIS Resto" className="w-full h-full object-contain rounded-xl" />
+                            ) : (
+                              <QRCodeSVG
+                                value={RESTO_INFO.staticQrisPayload}
+                                size={120}
+                                level="M"
+                                includeMargin={false}
+                                bgColor="#ffffff"
+                                fgColor="#000000"
+                              />
+                            )}
+                          </div>
+
+                          <div className="space-y-2 text-xs flex-1">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <label className="inline-flex items-center gap-2 px-4 py-2 bg-amber-500 hover:bg-amber-400 text-neutral-950 font-bold rounded-xl cursor-pointer transition-colors shadow-sm">
+                                <Upload className="w-4 h-4" />
+                                <span>{customQrisImage ? 'Ganti Foto QRIS Asli' : 'Upload Foto QRIS Asli Toko'}</span>
+                                <input type="file" accept="image/*" onChange={handleUploadQris} className="hidden" />
+                              </label>
+
+                              <button
+                                type="button"
+                                disabled={isDownloadingAdminQris}
+                                onClick={handleDownloadAdminQris}
+                                className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl font-bold border text-xs transition-colors cursor-pointer ${
+                                  isDark
+                                    ? 'bg-neutral-800 hover:bg-neutral-700 text-amber-300 border-amber-500/40'
+                                    : 'bg-white hover:bg-amber-50 text-amber-800 border-amber-400'
+                                }`}
+                              >
+                                <Download className="w-4 h-4" />
+                                <span>{isDownloadingAdminQris ? 'Menyiapkan PNG...' : 'Unduh QRIS Statis (PNG)'}</span>
+                              </button>
+                            </div>
+
+                            {customQrisImage && (
+                              <button
+                                type="button"
+                                onClick={handleResetQris}
+                                className={`block px-3 py-1.5 rounded-xl font-semibold border text-[11px] cursor-pointer ${
+                                  isDark
+                                    ? 'bg-neutral-800 hover:bg-neutral-700 text-rose-400 border-neutral-700'
+                                    : 'bg-rose-50 hover:bg-rose-100 text-rose-700 border-rose-300'
+                                }`}
+                              >
+                                Reset ke QRIS Bawaan Resto
+                              </button>
+                            )}
+                            <p className={`text-[10px] leading-tight ${isDark ? 'text-neutral-400' : 'text-neutral-600'}`}>
+                              Format: PNG / JPG / JPEG (Maks. 5MB). Otomatis disinkronkan ke seluruh tablet dan smartphone pelanggan.
+                            </p>
+                          </div>
+                        </div>
+                      </div>
+                    </motion.div>
+                  )}
+                </AnimatePresence>
+              </div>
+
+              {/* 2. Google Apps Script Free E-Receipt Integration (Collapsible) */}
+              <div
+                className={`border rounded-2xl overflow-hidden transition-colors ${
+                  isDark ? 'bg-neutral-800/60 border-neutral-700' : 'bg-neutral-50 border-neutral-200'
+                }`}
+              >
+                <button
+                  type="button"
+                  onClick={() => toggleSettingsSection('email')}
+                  aria-expanded={expandedSettingsSections.email}
+                  className="w-full p-4 flex items-center justify-between gap-3 text-left cursor-pointer hover:bg-amber-500/5 transition-colors"
+                >
+                  <div className="flex items-center gap-3 min-w-0">
+                    <div className={`w-9 h-9 rounded-xl border flex items-center justify-center shrink-0 ${
+                      isDark ? 'bg-amber-500/15 border-amber-500/30 text-amber-400' : 'bg-amber-100 border-amber-300 text-amber-800'
+                    }`}>
+                      <Mail className="w-4 h-4" />
+                    </div>
+                    <div className="min-w-0">
+                      <div className={`font-bold text-xs uppercase tracking-wider truncate ${
+                        isDark ? 'text-neutral-100' : 'text-neutral-900'
+                      }`}>
+                        Struk Email Gratis (Google Apps Script)
+                      </div>
+                      <p className={`text-[11px] truncate ${isDark ? 'text-neutral-400' : 'text-neutral-600'}`}>
+                        Kirim e-receipt otomatis ke inbox Gmail tamu
+                      </p>
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-2 shrink-0">
+                    <span
+                      className={`text-[10px] font-bold px-2.5 py-0.5 rounded-full border ${
+                        isValidAppsScriptUrl(receiptScriptUrl)
+                          ? isDark
+                            ? 'text-emerald-400 bg-emerald-500/20 border-emerald-500/30'
+                            : 'text-emerald-800 bg-emerald-100 border-emerald-300'
+                          : isDark
+                          ? 'text-amber-400 bg-amber-500/15 border-amber-500/30'
+                          : 'text-amber-900 bg-amber-100 border-amber-300'
+                      }`}
+                    >
+                      {isValidAppsScriptUrl(receiptScriptUrl) ? 'Terhubung' : 'Belum Diatur'}
+                    </span>
+                    <ChevronDown
+                      className={`w-4 h-4 transition-transform duration-200 ${
+                        expandedSettingsSections.email ? 'rotate-180 text-amber-500' : 'text-neutral-400'
+                      }`}
+                    />
+                  </div>
+                </button>
+
+                <AnimatePresence initial={false}>
+                  {expandedSettingsSections.email && (
+                    <motion.div
+                      initial={{ height: 0, opacity: 0 }}
+                      animate={{ height: 'auto', opacity: 1 }}
+                      exit={{ height: 0, opacity: 0 }}
+                      transition={{ duration: 0.2 }}
+                      className="overflow-hidden"
+                    >
+                      <div className={`px-4 pb-4 pt-3 border-t space-y-3 ${isDark ? 'border-neutral-700/60' : 'border-neutral-200'}`}>
 
                 <p className={`text-xs leading-relaxed ${isDark ? 'text-neutral-400' : 'text-neutral-600'}`}>
                   Kirim struk pembayaran resmi langsung ke inbox email pelanggan gratis hingga 100 email/hari memakai akun Gmail Anda lewat Google Apps Script (tanpa server berbayar).
@@ -2178,37 +2778,73 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
                     </div>
                   )}
                 </div>
+                      </div>
+                    </motion.div>
+                  )}
+                </AnimatePresence>
               </div>
 
-              {/* Meta WhatsApp Business Cloud API Integration Card */}
+              {/* 3. Meta WhatsApp Business Cloud API Integration Card (Collapsible) */}
               <div
-                className={`p-4 border rounded-2xl space-y-3 ${
+                className={`border rounded-2xl overflow-hidden transition-colors ${
                   isDark ? 'bg-neutral-800/60 border-emerald-500/30' : 'bg-neutral-50 border-emerald-300'
                 }`}
               >
-                <div className={`flex flex-wrap items-center justify-between gap-2 pb-2 border-b ${
-                  isDark ? 'border-neutral-700/50' : 'border-neutral-200'
-                }`}>
-                  <div className={`flex items-center gap-2 font-bold text-xs uppercase tracking-wider ${
-                    isDark ? 'text-emerald-400' : 'text-emerald-800'
-                  }`}>
-                    <Phone className="w-4 h-4 text-emerald-500" />
-                    <span>Kirim Struk WhatsApp Resmi (Meta Cloud API)</span>
+                <button
+                  type="button"
+                  onClick={() => toggleSettingsSection('whatsapp')}
+                  aria-expanded={expandedSettingsSections.whatsapp}
+                  className="w-full p-4 flex items-center justify-between gap-3 text-left cursor-pointer hover:bg-emerald-500/5 transition-colors"
+                >
+                  <div className="flex items-center gap-3 min-w-0">
+                    <div className={`w-9 h-9 rounded-xl border flex items-center justify-center shrink-0 ${
+                      isDark ? 'bg-emerald-500/15 border-emerald-500/30 text-emerald-400' : 'bg-emerald-100 border-emerald-300 text-emerald-800'
+                    }`}>
+                      <Phone className="w-4 h-4" />
+                    </div>
+                    <div className="min-w-0">
+                      <div className={`font-bold text-xs uppercase tracking-wider truncate ${
+                        isDark ? 'text-emerald-400' : 'text-emerald-800'
+                      }`}>
+                        Struk WhatsApp Resmi (Meta Cloud API)
+                      </div>
+                      <p className={`text-[11px] truncate ${isDark ? 'text-neutral-400' : 'text-neutral-600'}`}>
+                        Kirim nota otomatis ke WhatsApp tamu saat kasir verifikasi lunas
+                      </p>
+                    </div>
                   </div>
-                  <span
-                    className={`text-[10px] font-bold px-2 py-0.5 rounded-full border ${
-                      isWhatsappCloudConfigured(waConfig)
-                        ? isDark
-                          ? 'text-emerald-400 bg-emerald-500/20 border-emerald-500/30'
-                          : 'text-emerald-800 bg-emerald-100 border-emerald-300'
-                        : isDark
-                        ? 'text-amber-400 bg-amber-500/15 border-amber-500/30'
-                        : 'text-amber-900 bg-amber-100 border-amber-300'
-                    }`}
-                  >
-                    {isWhatsappCloudConfigured(waConfig) ? 'Terhubung' : 'Belum Diatur'}
-                  </span>
-                </div>
+                  <div className="flex items-center gap-2 shrink-0">
+                    <span
+                      className={`text-[10px] font-bold px-2.5 py-0.5 rounded-full border ${
+                        isWhatsappCloudConfigured(waConfig)
+                          ? isDark
+                            ? 'text-emerald-400 bg-emerald-500/20 border-emerald-500/30'
+                            : 'text-emerald-800 bg-emerald-100 border-emerald-300'
+                          : isDark
+                          ? 'text-amber-400 bg-amber-500/15 border-amber-500/30'
+                          : 'text-amber-900 bg-amber-100 border-amber-300'
+                      }`}
+                    >
+                      {isWhatsappCloudConfigured(waConfig) ? 'Terhubung' : 'Belum Diatur'}
+                    </span>
+                    <ChevronDown
+                      className={`w-4 h-4 transition-transform duration-200 ${
+                        expandedSettingsSections.whatsapp ? 'rotate-180 text-emerald-500' : 'text-neutral-400'
+                      }`}
+                    />
+                  </div>
+                </button>
+
+                <AnimatePresence initial={false}>
+                  {expandedSettingsSections.whatsapp && (
+                    <motion.div
+                      initial={{ height: 0, opacity: 0 }}
+                      animate={{ height: 'auto', opacity: 1 }}
+                      exit={{ height: 0, opacity: 0 }}
+                      transition={{ duration: 0.2 }}
+                      className="overflow-hidden"
+                    >
+                      <div className={`px-4 pb-4 pt-3 border-t space-y-3 ${isDark ? 'border-neutral-700/60' : 'border-emerald-200'}`}>
 
                 <p className={`text-xs leading-relaxed ${isDark ? 'text-neutral-400' : 'text-neutral-600'}`}>
                   Kirim struk pembayaran resmi secara otomatis dari sisi kasir ke nomor WhatsApp pelanggan begitu pesanan dikonfirmasi <strong>LUNAS</strong>, menggunakan jalur resmi <strong>Meta WhatsApp Business Cloud API</strong> (Utility Template, anti-blokir).
@@ -2524,61 +3160,105 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
                     </div>
                   )}
                 </div>
+                      </div>
+                    </motion.div>
+                  )}
+                </AnimatePresence>
               </div>
 
-              {/* Authorized Staff Google Accounts Registry */}
-              <div className="space-y-4">
-                <div
-                  className={`p-4 border rounded-2xl space-y-3 ${
-                    isDark ? 'bg-neutral-800/60 border-amber-500/30' : 'bg-neutral-50 border-amber-300'
-                  }`}
+              {/* 4. Authorized Staff Accounts Registry (Collapsible) */}
+              <div
+                className={`border rounded-2xl overflow-hidden transition-colors ${
+                  isDark ? 'bg-neutral-800/60 border-amber-500/30' : 'bg-neutral-50 border-amber-300'
+                }`}
+              >
+                <button
+                  type="button"
+                  onClick={() => toggleSettingsSection('staff')}
+                  aria-expanded={expandedSettingsSections.staff}
+                  className="w-full p-4 flex items-center justify-between gap-3 text-left cursor-pointer hover:bg-amber-500/5 transition-colors"
                 >
-                  <div className={`flex flex-wrap items-center justify-between gap-2 pb-2 border-b ${
-                    isDark ? 'border-neutral-700/50' : 'border-neutral-200'
-                  }`}>
-                    <div className={`flex items-center gap-2 font-bold text-xs uppercase tracking-wider ${
-                      isDark ? 'text-amber-400' : 'text-amber-800'
+                  <div className="flex items-center gap-3 min-w-0">
+                    <div className={`w-9 h-9 rounded-xl border flex items-center justify-center shrink-0 ${
+                      isDark ? 'bg-amber-500/15 border-amber-500/30 text-amber-400' : 'bg-amber-100 border-amber-300 text-amber-800'
                     }`}>
                       <Crown className="w-4 h-4 fill-amber-500 text-amber-500" />
-                      <span>Akun &amp; Akses Staf (Kasir / Manajer)</span>
                     </div>
-                    <div className={`inline-flex rounded-xl p-0.5 border text-[11px] font-bold ${
-                      isDark ? 'bg-neutral-900 border-neutral-700' : 'bg-white border-neutral-300'
-                    }`}>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setStaffCreateMode('password');
-                          setStaffCreateError(null);
-                        }}
-                        className={`px-2.5 py-1 rounded-lg transition-colors cursor-pointer ${
-                          staffCreateMode === 'password'
-                            ? 'bg-amber-500 text-neutral-950'
-                            : isDark
-                            ? 'text-neutral-400 hover:text-neutral-200'
-                            : 'text-neutral-600 hover:text-neutral-900'
-                        }`}
-                      >
-                        Akun Biasa (Username &amp; Password)
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setStaffCreateMode('google');
-                          setStaffCreateError(null);
-                        }}
-                        className={`px-2.5 py-1 rounded-lg transition-colors cursor-pointer ${
-                          staffCreateMode === 'google'
-                            ? 'bg-amber-500 text-neutral-950'
-                            : isDark
-                            ? 'text-neutral-400 hover:text-neutral-200'
-                            : 'text-neutral-600 hover:text-neutral-900'
-                        }`}
-                      >
-                        Hubungkan Gmail
-                      </button>
+                    <div className="min-w-0">
+                      <div className={`font-bold text-xs uppercase tracking-wider truncate ${
+                        isDark ? 'text-amber-400' : 'text-amber-800'
+                      }`}>
+                        Akun &amp; Akses Staf (Kasir / Manajer)
+                      </div>
+                      <p className={`text-[11px] truncate ${isDark ? 'text-neutral-400' : 'text-neutral-600'}`}>
+                        Kelola login username/password kasir &amp; akses Gmail staf
+                      </p>
                     </div>
                   </div>
+                  <div className="flex items-center gap-2 shrink-0">
+                    <span className={`text-[10px] font-bold px-2.5 py-0.5 rounded-full border ${
+                      isDark
+                        ? 'text-amber-300 bg-amber-500/15 border-amber-500/30'
+                        : 'text-amber-900 bg-amber-100 border-amber-300'
+                    }`}>
+                      {BOOTSTRAP_SUPERADMIN_EMAILS.length + staffRoles.length} Akun
+                    </span>
+                    <ChevronDown
+                      className={`w-4 h-4 transition-transform duration-200 ${
+                        expandedSettingsSections.staff ? 'rotate-180 text-amber-500' : 'text-neutral-400'
+                      }`}
+                    />
+                  </div>
+                </button>
+
+                <AnimatePresence initial={false}>
+                  {expandedSettingsSections.staff && (
+                    <motion.div
+                      initial={{ height: 0, opacity: 0 }}
+                      animate={{ height: 'auto', opacity: 1 }}
+                      exit={{ height: 0, opacity: 0 }}
+                      transition={{ duration: 0.2 }}
+                      className="overflow-hidden"
+                    >
+                      <div className={`px-4 pb-4 pt-3 border-t space-y-3 ${isDark ? 'border-neutral-700/60' : 'border-amber-200'}`}>
+                        <div className="flex justify-end">
+                          <div className={`inline-flex rounded-xl p-0.5 border text-[11px] font-bold ${
+                            isDark ? 'bg-neutral-900 border-neutral-700' : 'bg-white border-neutral-300'
+                          }`}>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setStaffCreateMode('password');
+                                setStaffCreateError(null);
+                              }}
+                              className={`px-2.5 py-1 rounded-lg transition-colors cursor-pointer ${
+                                staffCreateMode === 'password'
+                                  ? 'bg-amber-500 text-neutral-950'
+                                  : isDark
+                                  ? 'text-neutral-400 hover:text-neutral-200'
+                                  : 'text-neutral-600 hover:text-neutral-900'
+                              }`}
+                            >
+                              Akun Biasa (Username &amp; Password)
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setStaffCreateMode('google');
+                                setStaffCreateError(null);
+                              }}
+                              className={`px-2.5 py-1 rounded-lg transition-colors cursor-pointer ${
+                                staffCreateMode === 'google'
+                                  ? 'bg-amber-500 text-neutral-950'
+                                  : isDark
+                                  ? 'text-neutral-400 hover:text-neutral-200'
+                                  : 'text-neutral-600 hover:text-neutral-900'
+                              }`}
+                            >
+                              Hubungkan Gmail
+                            </button>
+                          </div>
+                        </div>
 
                   <p className={`text-xs leading-relaxed ${isDark ? 'text-neutral-400' : 'text-neutral-600'}`}>
                     {staffCreateMode === 'password'
@@ -2803,7 +3483,10 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
                       </div>
                     ))}
                   </div>
-                </div>
+                      </div>
+                    </motion.div>
+                  )}
+                </AnimatePresence>
               </div>
             </div>
           </div>
