@@ -65,7 +65,7 @@
     },
     "StoreConfig": {
       "title": "StoreConfig",
-      "description": "Konfigurasi publik toko (daftar menu habis dan QRIS statis toko).",
+      "description": "Konfigurasi publik toko (daftar menu habis, versi katalog menu, dan penanda QRIS statis toko).",
       "type": "object",
       "properties": {
         "soldOutItemIds": {
@@ -74,8 +74,16 @@
         },
         "customQrisImage": {
           "type": "string",
-          "description": "Data URL atau URL gambar QRIS toko.",
+          "description": "Data URL atau URL gambar QRIS toko (opsional/legacy).",
           "maxLength": 700000
+        },
+        "menuVersion": {
+          "type": "number",
+          "description": "Versi timestamp katalog menu untuk invalidasi cache pelanggan."
+        },
+        "qrisVersion": {
+          "type": "number",
+          "description": "Versi timestamp gambar QRIS untuk invalidasi cache pelanggan."
         },
         "updatedAt": {
           "type": "string",
@@ -89,6 +97,63 @@
         }
       },
       "required": ["soldOutItemIds", "updatedAt", "updatedBy"]
+    },
+    "MenuCatalogBundle": {
+      "title": "MenuCatalogBundle",
+      "description": "Bundel ringkas seluruh katalog menu dalam 1 dokumen agar pelanggan cukup membaca 1 dokumen (hemat kuota Firestore).",
+      "type": "object",
+      "properties": {
+        "items": {
+          "type": "array",
+          "description": "Daftar seluruh item menu (maksimal 300 item)."
+        },
+        "version": {
+          "type": "number",
+          "description": "Versi bundel katalog menu."
+        },
+        "hasExternalImages": {
+          "type": "boolean",
+          "description": "Penanda jika ada gambar terpisah karena ukuran bundel mendekati batas dokumen."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Waktu pembaruan server."
+        },
+        "updatedBy": {
+          "type": "string",
+          "description": "UID Super Admin yang memperbarui.",
+          "maxLength": 128
+        }
+      },
+      "required": ["items", "version", "updatedAt", "updatedBy"]
+    },
+    "StoreQrisConfig": {
+      "title": "StoreQrisConfig",
+      "description": "Dokumen terpisah khusus gambar barcode QRIS toko agar pelanggan tidak mengunduh ulang gambar besar saat status stok berubah.",
+      "type": "object",
+      "properties": {
+        "customQrisImage": {
+          "type": "string",
+          "description": "Data URL atau URL gambar QRIS toko.",
+          "maxLength": 700000
+        },
+        "version": {
+          "type": "number",
+          "description": "Versi timestamp gambar QRIS."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Waktu pembaruan server."
+        },
+        "updatedBy": {
+          "type": "string",
+          "description": "UID Super Admin yang memperbarui.",
+          "maxLength": 128
+        }
+      },
+      "required": ["version", "updatedAt", "updatedBy"]
     },
     "PublicTicket": {
       "title": "PublicTicket",

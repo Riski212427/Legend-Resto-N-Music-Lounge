@@ -94,11 +94,34 @@ service cloud.firestore {
 
     function isValidStoreConfig(data) {
       return data.keys().hasAll(['soldOutItemIds', 'updatedAt', 'updatedBy'])
-        && data.keys().hasOnly(['soldOutItemIds', 'customQrisImage', 'updatedAt', 'updatedBy'])
+        && data.keys().hasOnly(['soldOutItemIds', 'customQrisImage', 'menuVersion', 'qrisVersion', 'updatedAt', 'updatedBy'])
         && data.soldOutItemIds is list
         && data.soldOutItemIds.size() <= 200
         && (data.soldOutItemIds.size() == 0 || data.soldOutItemIds[0] is string)
         && (!('customQrisImage' in data) || data.customQrisImage == null || (data.customQrisImage is string && data.customQrisImage.size() <= 700000))
+        && (!('menuVersion' in data) || (data.menuVersion is number && data.menuVersion >= 0))
+        && (!('qrisVersion' in data) || (data.qrisVersion is number && data.qrisVersion >= 0))
+        && data.updatedAt is timestamp
+        && data.updatedBy is string && data.updatedBy.size() >= 1 && data.updatedBy.size() <= 128;
+    }
+
+    function isValidMenuCatalogBundle(data) {
+      return data.keys().hasAll(['items', 'version', 'updatedAt', 'updatedBy'])
+        && data.keys().hasOnly(['items', 'version', 'hasExternalImages', 'updatedAt', 'updatedBy'])
+        && data.items is list
+        && data.items.size() <= 300
+        && (data.items.size() == 0 || data.items[0] is map)
+        && data.version is number && data.version >= 0
+        && (!('hasExternalImages' in data) || data.hasExternalImages is bool)
+        && data.updatedAt is timestamp
+        && data.updatedBy is string && data.updatedBy.size() >= 1 && data.updatedBy.size() <= 128;
+    }
+
+    function isValidStoreQrisConfig(data) {
+      return data.keys().hasAll(['version', 'updatedAt', 'updatedBy'])
+        && data.keys().hasOnly(['customQrisImage', 'version', 'updatedAt', 'updatedBy'])
+        && (!('customQrisImage' in data) || data.customQrisImage == null || (data.customQrisImage is string && data.customQrisImage.size() <= 700000))
+        && data.version is number && data.version >= 0
         && data.updatedAt is timestamp
         && data.updatedBy is string && data.updatedBy.size() >= 1 && data.updatedBy.size() <= 128;
     }
@@ -205,24 +228,33 @@ service cloud.firestore {
       allow delete: if isSuperAdmin() && isValidId(itemId);
     }
 
-    // 2. Storefront Public Config (Sold out menu IDs & store QRIS image)
+    // 2. Storefront Public Config (Sold out menu IDs, bundled menu catalog & store QRIS image)
     match /store_config/{configId} {
       allow get: if isValidId(configId);
       allow list: if false;
       allow create: if isSuperAdmin()
         && isValidId(configId)
-        && configId == 'public'
-        && isValidStoreConfig(incoming())
-        && incoming().updatedAt == request.time
-        && incoming().updatedBy == request.auth.uid;
-      allow update: if isValidId(configId)
-        && configId == 'public'
-        && isValidStoreConfig(incoming())
         && incoming().updatedAt == request.time
         && incoming().updatedBy == request.auth.uid
         && (
-          isSuperAdmin() ||
-          (isCashier() && incoming().diff(existing()).affectedKeys().hasOnly(['soldOutItemIds', 'updatedAt', 'updatedBy']))
+          (configId == 'public' && isValidStoreConfig(incoming())) ||
+          (configId == 'menu_catalog' && isValidMenuCatalogBundle(incoming())) ||
+          (configId == 'qris' && isValidStoreQrisConfig(incoming()))
+        );
+      allow update: if isValidId(configId)
+        && incoming().updatedAt == request.time
+        && incoming().updatedBy == request.auth.uid
+        && (
+          (
+            configId == 'public'
+            && isValidStoreConfig(incoming())
+            && (
+              isSuperAdmin() ||
+              (isCashier() && incoming().diff(existing()).affectedKeys().hasOnly(['soldOutItemIds', 'updatedAt', 'updatedBy']))
+            )
+          ) ||
+          (configId == 'menu_catalog' && isSuperAdmin() && isValidMenuCatalogBundle(incoming())) ||
+          (configId == 'qris' && isSuperAdmin() && isValidStoreQrisConfig(incoming()))
         );
       allow delete: if isSuperAdmin() && isValidId(configId);
     }

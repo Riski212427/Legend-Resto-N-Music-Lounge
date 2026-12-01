@@ -134,6 +134,9 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
     const day = String(d.getDate()).padStart(2, '0');
     return `${y}-${m}-${day}`;
   });
+  const [reportOrders, setReportOrders] = useState<StoreOrder[]>([]);
+  const [isLoadingReportOrders, setIsLoadingReportOrders] = useState(false);
+  const reportFetchCacheRef = useRef<Map<string, StoreOrder[]>>(new Map());
 
   // Google Apps Script E-Receipt Config State
   const [receiptScriptUrl, setReceiptScriptUrl] = useState(() => getReceiptScriptUrl());
@@ -272,7 +275,7 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
       setOrders(updated);
     });
 
-    const unsubMenu = MenuStore.subscribe((items) => {
+    const unsubMenu = MenuStore.subscribeAdmin((items) => {
       setMenuCatalog(items);
     });
     void MenuStore.seedDefaultMenuIfEmpty();
@@ -491,7 +494,7 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
       const img = new window.Image();
       img.onload = () => {
         try {
-          const maxDim = 480;
+          const maxDim = 400;
           const ratio = Math.min(1, maxDim / Math.max(img.width || 1, img.height || 1));
           const targetW = Math.max(1, Math.round(img.width * ratio));
           const targetH = Math.max(1, Math.round(img.height * ratio));
@@ -507,12 +510,12 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
           }
           ctx.drawImage(img, 0, 0, targetW, targetH);
 
-          let dataUrl = canvas.toDataURL('image/jpeg', 0.74);
-          if (dataUrl.length > 180000) {
-            dataUrl = canvas.toDataURL('image/jpeg', 0.52);
+          let dataUrl = canvas.toDataURL('image/jpeg', 0.68);
+          if (dataUrl.length > 130000) {
+            dataUrl = canvas.toDataURL('image/jpeg', 0.48);
           }
           URL.revokeObjectURL(objectUrl);
-          if (dataUrl.length > 240000) {
+          if (dataUrl.length > 180000) {
             reject(new Error('Ukuran foto masih terlalu besar setelah dikompres. Pilih foto lain.'));
             return;
           }
@@ -804,9 +807,57 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
     };
   }, [orders]);
 
-  // Filtered paid orders matching selected date range
+  // Fetch historical orders on demand for the selected Financial Report date window
+  useEffect(() => {
+    if (activeTab !== 'laporan') return;
+    let isCancelled = false;
+    const rangeKey = `${activeReportDateRange.startMs ?? 'all'}_${activeReportDateRange.endMs ?? 'all'}`;
+    const cached = reportFetchCacheRef.current.get(rangeKey);
+    if (cached) {
+      setReportOrders(cached);
+      setIsLoadingReportOrders(false);
+      return;
+    }
+
+    setIsLoadingReportOrders(true);
+    OrderStore.fetchOrdersByDateRange(
+      activeReportDateRange.startMs,
+      activeReportDateRange.endMs
+    )
+      .then((fetched) => {
+        if (isCancelled) return;
+        reportFetchCacheRef.current.set(rangeKey, fetched);
+        setReportOrders(fetched);
+      })
+      .catch((err) => {
+        if (!isCancelled) {
+          console.warn('Gagal memuat data arsip laporan:', err);
+        }
+      })
+      .finally(() => {
+        if (!isCancelled) {
+          setIsLoadingReportOrders(false);
+        }
+      });
+
+    return () => {
+      isCancelled = true;
+    };
+  }, [activeTab, activeReportDateRange.startMs, activeReportDateRange.endMs]);
+
+  // Filtered paid orders matching selected date range (merges on-demand archive + latest live updates)
   const filteredReportLunasOrders = useMemo(() => {
-    const lunasOrders = orders.filter((o) => o.isPaid || o.status === 'lunas');
+    const mergedById = new Map<string, StoreOrder>();
+    for (const o of reportOrders) {
+      mergedById.set(o.id, o);
+    }
+    for (const o of orders) {
+      mergedById.set(o.id, o);
+    }
+    const lunasOrders = Array.from(mergedById.values())
+      .filter((o) => o.isPaid || o.status === 'lunas')
+      .sort((a, b) => b.timestamp - a.timestamp);
+
     if (activeReportDateRange.startMs === null && activeReportDateRange.endMs === null) {
       return lunasOrders;
     }
@@ -816,7 +867,7 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
       if (activeReportDateRange.endMs !== null && ts > activeReportDateRange.endMs) return false;
       return true;
     });
-  }, [orders, activeReportDateRange]);
+  }, [reportOrders, orders, activeReportDateRange]);
 
   // Stats scoped to the active report date filter
   const reportStats = useMemo(() => {
@@ -1564,11 +1615,15 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
                           : 'bg-neutral-50 border-neutral-200 text-neutral-700'
                       }`}
                     >
-                      <Calendar className="w-3.5 h-3.5 text-amber-500 shrink-0" />
+                      {isLoadingReportOrders ? (
+                        <Loader2 className="w-3.5 h-3.5 text-amber-500 animate-spin shrink-0" />
+                      ) : (
+                        <Calendar className="w-3.5 h-3.5 text-amber-500 shrink-0" />
+                      )}
                       <span>
                         Periode: <strong className={isDark ? 'text-amber-400' : 'text-amber-800'}>{activeReportDateRange.label}</strong>
                         {' · '}
-                        <span>{reportStats.lunasCount} Transaksi</span>
+                        <span>{isLoadingReportOrders ? 'Memuat...' : `${reportStats.lunasCount} Transaksi`}</span>
                       </span>
                     </div>
                   </div>

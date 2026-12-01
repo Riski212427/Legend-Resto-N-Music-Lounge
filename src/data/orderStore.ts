@@ -1,12 +1,15 @@
 import {
   collection,
   doc,
+  getDocs,
   limit,
   onSnapshot,
   orderBy,
   query,
   serverTimestamp,
+  Timestamp,
   updateDoc,
+  where,
   writeBatch,
 } from 'firebase/firestore';
 import { CartItem } from '../App';
@@ -186,14 +189,16 @@ export const OrderStore = {
   saveOrders(orders: StoreOrder[]) {
     if (typeof window === 'undefined') return;
     try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(orders));
+      // Keep localStorage cache bounded (latest 200 orders) so quota stays safe even after 3,000+ holiday orders
+      const bounded = orders.slice(0, 200);
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(bounded));
       const channel = getBroadcastChannel();
       if (channel) {
-        channel.postMessage({ type: 'ORDERS_UPDATED', orders });
+        channel.postMessage({ type: 'ORDERS_UPDATED', orders: bounded });
         channel.close();
       }
       setTimeout(() => {
-        window.dispatchEvent(new CustomEvent('legend_orders_changed', { detail: orders }));
+        window.dispatchEvent(new CustomEvent('legend_orders_changed', { detail: bounded }));
       }, 0);
     } catch (e) {
       console.warn('Failed to save orders:', e);
@@ -595,7 +600,7 @@ export const OrderStore = {
   },
 
   /**
-   * Customer-side subscription: listens ONLY to the specific order IDs created on this customer device
+   * Customer-side subscription: listens ONLY to the latest 5 order IDs created on this customer device
    * (zero blanket list queries, zero PII reads).
    */
   subscribeCustomerOrders(callback: (orders: StoreOrder[]) => void): () => void {
@@ -604,7 +609,7 @@ export const OrderStore = {
     const docUnsubs = new Map<string, () => void>();
 
     const syncListeners = () => {
-      const myIds = getMyOrderIds();
+      const myIds = getMyOrderIds().slice(0, 5);
       // Remove stale listeners
       for (const [id, unsub] of docUnsubs.entries()) {
         if (!myIds.includes(id)) {
@@ -661,8 +666,8 @@ export const OrderStore = {
   },
 
   /**
-   * Staff-side real-time sync: attaches live Firestore listeners on public_tickets & order_contacts.
-   * Should ONLY be called when authenticated Staff (Cashier or SuperAdmin) is active.
+   * Staff-side real-time sync: attaches bounded live Firestore listeners (latest 200 tickets & contacts)
+   * so CashierPOS / live queue never triggers unbounded historical collection reads.
    */
   subscribeStaffOrders(
     callback: (orders: StoreOrder[]) => void,
@@ -693,7 +698,13 @@ export const OrderStore = {
     const ticketsQuery = query(
       collection(db, PUBLIC_TICKETS_COLLECTION),
       orderBy('timestamp', 'desc'),
-      limit(500)
+      limit(200)
+    );
+
+    const contactsQuery = query(
+      collection(db, ORDER_CONTACTS_COLLECTION),
+      orderBy('createdAt', 'desc'),
+      limit(200)
     );
 
     const unsubTickets = onSnapshot(
@@ -727,7 +738,7 @@ export const OrderStore = {
     );
 
     const unsubContacts = onSnapshot(
-      collection(db, ORDER_CONTACTS_COLLECTION),
+      contactsQuery,
       (snapshot) => {
         const nextContacts = new Map<string, Record<string, any>>();
         snapshot.docs.forEach((d) => {
@@ -747,6 +758,80 @@ export const OrderStore = {
       unsubTickets();
       unsubContacts();
     };
+  },
+
+  /**
+   * On-demand historical query for Owner / Super Admin Financial Reports.
+   * Uses single-field Firestore range queries (zero composite index required) so 3,000+ holiday orders
+   * can be audited accurately for any selected date range without bloating live listeners.
+   */
+  async fetchOrdersByDateRange(
+    startMs: number | null,
+    endMs: number | null
+  ): Promise<StoreOrder[]> {
+    const localOrders = this.getOrders();
+    if (!auth.currentUser) {
+      if (startMs === null && endMs === null) return localOrders;
+      return localOrders.filter((o) => {
+        const ts = Number(o.timestamp) || 0;
+        if (startMs !== null && ts < startMs) return false;
+        if (endMs !== null && ts > endMs) return false;
+        return true;
+      });
+    }
+
+    try {
+      const ticketsQuery =
+        startMs !== null && endMs !== null
+          ? query(
+              collection(db, PUBLIC_TICKETS_COLLECTION),
+              where('timestamp', '>=', startMs),
+              where('timestamp', '<=', endMs),
+              orderBy('timestamp', 'desc'),
+              limit(4000)
+            )
+          : query(
+              collection(db, PUBLIC_TICKETS_COLLECTION),
+              orderBy('timestamp', 'desc'),
+              limit(3500)
+            );
+
+      const contactsQuery =
+        startMs !== null && endMs !== null
+          ? query(
+              collection(db, ORDER_CONTACTS_COLLECTION),
+              where('createdAt', '>=', Timestamp.fromMillis(Math.max(0, startMs - 10 * 60 * 1000))),
+              where('createdAt', '<=', Timestamp.fromMillis(endMs + 10 * 60 * 1000)),
+              orderBy('createdAt', 'desc'),
+              limit(4000)
+            )
+          : query(
+              collection(db, ORDER_CONTACTS_COLLECTION),
+              orderBy('createdAt', 'desc'),
+              limit(3500)
+            );
+
+      const [ticketsSnap, contactsSnap] = await Promise.all([
+        getDocs(ticketsQuery),
+        getDocs(contactsQuery),
+      ]);
+
+      const contactsById = new Map<string, Record<string, any>>();
+      contactsSnap.docs.forEach((d) => {
+        contactsById.set(d.id, d.data());
+      });
+
+      const localById = new Map(localOrders.map((o) => [o.id, o]));
+      const results: StoreOrder[] = ticketsSnap.docs.map((d) => {
+        const contact = contactsById.get(d.id) || null;
+        return mapDocToOrder(d.id, d.data(), contact, localById.get(d.id));
+      });
+
+      results.sort((a, b) => b.timestamp - a.timestamp);
+      return results;
+    } catch (error) {
+      handleFirestoreError(error, OperationType.LIST, PUBLIC_TICKETS_COLLECTION);
+    }
   },
 
   // Local cross-tab sync fallback

@@ -1,4 +1,12 @@
-import { doc, getDoc, onSnapshot, serverTimestamp, setDoc } from 'firebase/firestore';
+import {
+  doc,
+  getDoc,
+  onSnapshot,
+  serverTimestamp,
+  setDoc,
+  updateDoc,
+  writeBatch,
+} from 'firebase/firestore';
 import { auth, db, handleFirestoreError, OperationType } from '../firebase';
 import { WhatsappCloudConfig } from './whatsappReceipt';
 
@@ -8,12 +16,96 @@ export interface PublicStoreConfig {
 }
 
 const PUBLIC_CONFIG_PATH = 'store_config/public';
+const QRIS_CONFIG_PATH = 'store_config/qris';
 const INTEGRATION_PATH = 'integration_settings/receipts';
+
+const SOLD_OUT_CACHE_KEY = 'legend_sold_out_items';
+const QRIS_CACHE_KEY = 'legend_custom_qris_image';
+const QRIS_VERSION_KEY = 'legend_custom_qris_version';
+export const REMOTE_MENU_VERSION_KEY = 'legend_remote_menu_version';
+
+function readCachedQrisImage(): string | null {
+  try {
+    const val = localStorage.getItem(QRIS_CACHE_KEY);
+    return val && val.length > 0 ? val : null;
+  } catch {
+    return null;
+  }
+}
+
+function readCachedQrisVersion(): number {
+  try {
+    const raw = Number(localStorage.getItem(QRIS_VERSION_KEY) || '0');
+    return Number.isFinite(raw) ? raw : 0;
+  } catch {
+    return 0;
+  }
+}
+
+function writeCachedQris(image: string | null, version?: number) {
+  try {
+    if (image && image.length > 0) {
+      localStorage.setItem(QRIS_CACHE_KEY, image);
+    } else {
+      localStorage.removeItem(QRIS_CACHE_KEY);
+    }
+    if (version !== undefined && version > 0) {
+      localStorage.setItem(QRIS_VERSION_KEY, String(version));
+    }
+  } catch {
+    // ignore storage errors
+  }
+}
 
 export function subscribeStoreConfig(
   callback: (config: PublicStoreConfig) => void
 ): () => void {
-  return onSnapshot(
+  let latestSoldOutIds: string[] = [];
+  let activeQrisFetchVersion = -1;
+  let isDisposed = false;
+
+  const fetchQrisDocIfNeeded = async (targetVersion: number) => {
+    if (activeQrisFetchVersion === targetVersion) return;
+    activeQrisFetchVersion = targetVersion;
+
+    try {
+      const qrisSnap = await getDoc(doc(db, 'store_config', 'qris'));
+      if (isDisposed) return;
+
+      if (qrisSnap.exists()) {
+        const qData = qrisSnap.data();
+        const fetchedImage =
+          typeof qData.customQrisImage === 'string' && qData.customQrisImage.length > 0
+            ? qData.customQrisImage
+            : null;
+        const resolvedVersion =
+          typeof qData.version === 'number' && qData.version > 0
+            ? qData.version
+            : targetVersion;
+
+        writeCachedQris(fetchedImage, resolvedVersion);
+        window.dispatchEvent(
+          new CustomEvent('legend_qris_image_updated', { detail: fetchedImage })
+        );
+        callback({
+          soldOutItemIds: latestSoldOutIds,
+          customQrisImage: fetchedImage,
+        });
+      } else {
+        // Fallback if qris doc does not exist yet
+        writeCachedQris(null, targetVersion);
+        callback({
+          soldOutItemIds: latestSoldOutIds,
+          customQrisImage: null,
+        });
+      }
+    } catch (error) {
+      activeQrisFetchVersion = -1;
+      console.warn('Gagal mengambil dokumen QRIS terpisah:', error);
+    }
+  };
+
+  const unsub = onSnapshot(
     doc(db, 'store_config', 'public'),
     (snap) => {
       if (!snap.exists()) {
@@ -23,28 +115,62 @@ export function subscribeStoreConfig(
       const soldOutItemIds = Array.isArray(data.soldOutItemIds)
         ? data.soldOutItemIds.filter((id): id is string => typeof id === 'string')
         : [];
-      const customQrisImage =
-        typeof data.customQrisImage === 'string' && data.customQrisImage.length > 0
-          ? data.customQrisImage
-          : null;
+      latestSoldOutIds = soldOutItemIds;
 
       try {
-        localStorage.setItem('legend_sold_out_items', JSON.stringify(soldOutItemIds));
-        if (customQrisImage) {
-          localStorage.setItem('legend_custom_qris_image', customQrisImage);
-        } else {
-          localStorage.removeItem('legend_custom_qris_image');
-        }
+        localStorage.setItem(SOLD_OUT_CACHE_KEY, JSON.stringify(soldOutItemIds));
       } catch {
         // ignore storage errors
       }
 
-      callback({ soldOutItemIds, customQrisImage });
+      // Broadcast menuVersion so customer MenuStore refreshes bundled catalog only when changed
+      const remoteMenuVersion =
+        typeof data.menuVersion === 'number' && data.menuVersion > 0 ? data.menuVersion : 0;
+      if (remoteMenuVersion > 0) {
+        try {
+          localStorage.setItem(REMOTE_MENU_VERSION_KEY, String(remoteMenuVersion));
+          window.dispatchEvent(
+            new CustomEvent('legend_remote_menu_version_changed', {
+              detail: remoteMenuVersion,
+            })
+          );
+        } catch {
+          // ignore
+        }
+      }
+
+      const remoteQrisVersion =
+        typeof data.qrisVersion === 'number' && data.qrisVersion > 0 ? data.qrisVersion : 0;
+      const legacyQrisImage =
+        typeof data.customQrisImage === 'string' && data.customQrisImage.length > 0
+          ? data.customQrisImage
+          : null;
+
+      if (remoteQrisVersion > 0) {
+        const cachedVersion = readCachedQrisVersion();
+        const cachedImage = readCachedQrisImage();
+
+        if (cachedVersion === remoteQrisVersion) {
+          callback({ soldOutItemIds, customQrisImage: cachedImage });
+        } else {
+          callback({ soldOutItemIds, customQrisImage: cachedImage });
+          void fetchQrisDocIfNeeded(remoteQrisVersion);
+        }
+      } else {
+        // Legacy fallback before QRIS is migrated into store_config/qris
+        writeCachedQris(legacyQrisImage);
+        callback({ soldOutItemIds, customQrisImage: legacyQrisImage });
+      }
     },
     (error) => {
       handleFirestoreError(error, OperationType.GET, PUBLIC_CONFIG_PATH);
     }
   );
+
+  return () => {
+    isDisposed = true;
+    unsub();
+  };
 }
 
 export async function saveSoldOutItemIdsToCloud(
@@ -56,13 +182,21 @@ export async function saveSoldOutItemIdsToCloud(
   const ref = doc(db, 'store_config', 'public');
   try {
     const snap = await getDoc(ref);
-    const existingQris = snap.exists() ? snap.data().customQrisImage ?? null : null;
-    await setDoc(ref, {
-      soldOutItemIds: boundedIds,
-      customQrisImage: existingQris,
-      updatedAt: serverTimestamp(),
-      updatedBy: user.uid,
-    });
+    if (snap.exists()) {
+      // Update strictly soldOutItemIds + audit fields so Cashier rules pass and versions remain intact
+      await updateDoc(ref, {
+        soldOutItemIds: boundedIds,
+        updatedAt: serverTimestamp(),
+        updatedBy: user.uid,
+      });
+    } else {
+      await setDoc(ref, {
+        soldOutItemIds: boundedIds,
+        customQrisImage: null,
+        updatedAt: serverTimestamp(),
+        updatedBy: user.uid,
+      });
+    }
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, PUBLIC_CONFIG_PATH);
   }
@@ -76,19 +210,66 @@ export async function saveCustomQrisToCloud(
   if (customQrisImage && customQrisImage.length > 700000) {
     throw new Error('Ukuran gambar QRIS melebihi batas maksimum (700KB).');
   }
-  const ref = doc(db, 'store_config', 'public');
+
+  const publicRef = doc(db, 'store_config', 'public');
+  const qrisRef = doc(db, 'store_config', 'qris');
+  const nextVersion = Date.now();
+
   try {
-    const snap = await getDoc(ref);
-    const existingSoldOut =
-      snap.exists() && Array.isArray(snap.data().soldOutItemIds)
-        ? snap.data().soldOutItemIds
-        : [];
-    await setDoc(ref, {
-      soldOutItemIds: existingSoldOut,
+    const snap = await getDoc(publicRef);
+    const prevData = snap.exists() ? snap.data() : {};
+    const existingSoldOut = Array.isArray(prevData.soldOutItemIds)
+      ? prevData.soldOutItemIds
+      : [];
+    const existingMenuVersion =
+      typeof prevData.menuVersion === 'number' && prevData.menuVersion > 0
+        ? prevData.menuVersion
+        : undefined;
+
+    const batch = writeBatch(db);
+    batch.set(qrisRef, {
       customQrisImage: customQrisImage ?? null,
+      version: nextVersion,
       updatedAt: serverTimestamp(),
       updatedBy: user.uid,
     });
+    batch.set(publicRef, {
+      soldOutItemIds: existingSoldOut,
+      customQrisImage: null,
+      ...(existingMenuVersion !== undefined ? { menuVersion: existingMenuVersion } : {}),
+      qrisVersion: nextVersion,
+      updatedAt: serverTimestamp(),
+      updatedBy: user.uid,
+    });
+    await batch.commit();
+
+    writeCachedQris(customQrisImage ?? null, nextVersion);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, QRIS_CONFIG_PATH);
+  }
+}
+
+export async function bumpMenuVersionInStoreConfig(version: number): Promise<void> {
+  const user = auth.currentUser;
+  if (!user) return;
+  const publicRef = doc(db, 'store_config', 'public');
+  try {
+    const snap = await getDoc(publicRef);
+    if (snap.exists()) {
+      await updateDoc(publicRef, {
+        menuVersion: version,
+        updatedAt: serverTimestamp(),
+        updatedBy: user.uid,
+      });
+    } else {
+      await setDoc(publicRef, {
+        soldOutItemIds: [],
+        customQrisImage: null,
+        menuVersion: version,
+        updatedAt: serverTimestamp(),
+        updatedBy: user.uid,
+      });
+    }
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, PUBLIC_CONFIG_PATH);
   }

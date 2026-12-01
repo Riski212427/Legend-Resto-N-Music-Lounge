@@ -2,6 +2,7 @@ import {
   collection,
   deleteDoc,
   doc,
+  getDoc,
   getDocs,
   onSnapshot,
   serverTimestamp,
@@ -9,6 +10,10 @@ import {
   writeBatch,
 } from 'firebase/firestore';
 import { auth, db, handleFirestoreError, OperationType } from '../firebase';
+import {
+  bumpMenuVersionInStoreConfig,
+  REMOTE_MENU_VERSION_KEY,
+} from '../utils/storeConfigSync';
 
 export interface MenuItem {
   id: string;
@@ -671,7 +676,10 @@ export const LEGEND_MENU: MenuItem[] = [
 ];
 
 const MENU_STORAGE_KEY = 'legend_custom_menu_catalog';
+const MENU_VERSION_KEY = 'legend_custom_menu_version';
 const MENU_COLLECTION = 'menu_items';
+const MENU_BUNDLE_PATH = 'store_config/menu_catalog';
+const MAX_BUNDLE_JSON_BYTES = 820_000;
 
 function sanitizeMenuPayload(item: MenuItem, uid: string) {
   const safeId = item.id.replace(/[^a-zA-Z0-9_-]/g, '-').slice(0, 128);
@@ -703,6 +711,52 @@ function sanitizeMenuPayload(item: MenuItem, uid: string) {
   return { safeId, payload };
 }
 
+function cleanMenuItemForBundle(item: MenuItem, stripDataImages = false): MenuItem {
+  const clean: MenuItem = {
+    id: item.id.replace(/[^a-zA-Z0-9_-]/g, '-').slice(0, 128),
+    name: item.name.trim().slice(0, 120),
+    category: item.category,
+    price: Math.max(0, Math.min(50000000, Number(item.price) || 0)),
+    description: (item.description || '').trim().slice(0, 500),
+  };
+  if (item.subCategory && item.subCategory.trim()) {
+    clean.subCategory = item.subCategory.trim().slice(0, 80);
+  }
+  if (item.image && item.image.trim()) {
+    if (!stripDataImages || !item.image.startsWith('data:')) {
+      clean.image = item.image.trim().slice(0, 250000);
+    }
+  }
+  if (typeof item.isPopular === 'boolean') {
+    clean.isPopular = item.isPopular;
+  }
+  if (Array.isArray(item.options) && item.options.length > 0) {
+    const opts = item.options
+      .filter((opt): opt is string => typeof opt === 'string' && opt.trim().length > 0)
+      .slice(0, 10);
+    if (opts.length > 0) {
+      clean.options = opts;
+    }
+  }
+  return clean;
+}
+
+function normalizeRawMenuItem(raw: Record<string, any>, fallbackId = ''): MenuItem {
+  return {
+    id: String(raw.id || fallbackId),
+    name: String(raw.name || ''),
+    category: (raw.category || 'main_course') as MenuItem['category'],
+    subCategory: typeof raw.subCategory === 'string' ? raw.subCategory : undefined,
+    price: Number(raw.price) || 0,
+    description: String(raw.description || ''),
+    image: typeof raw.image === 'string' ? raw.image : undefined,
+    isPopular: typeof raw.isPopular === 'boolean' ? raw.isPopular : undefined,
+    options: Array.isArray(raw.options)
+      ? raw.options.filter((x): x is string => typeof x === 'string')
+      : undefined,
+  };
+}
+
 function sortMenuList(items: MenuItem[]): MenuItem[] {
   const defaultIndexMap = new Map(LEGEND_MENU.map((m, idx) => [m.id, idx]));
   return [...items].sort((a, b) => {
@@ -713,6 +767,56 @@ function sortMenuList(items: MenuItem[]): MenuItem[] {
     if (idxA !== undefined && idxB === undefined) return 1;
     return a.name.localeCompare(b.name);
   });
+}
+
+function readCachedMenuVersion(): number {
+  if (typeof window === 'undefined') return 0;
+  try {
+    const v = Number(localStorage.getItem(MENU_VERSION_KEY) || '0');
+    return Number.isFinite(v) ? v : 0;
+  } catch {
+    return 0;
+  }
+}
+
+function writeCachedMenuVersion(version: number) {
+  if (typeof window === 'undefined' || !version || version <= 0) return;
+  try {
+    localStorage.setItem(MENU_VERSION_KEY, String(version));
+  } catch {
+    // ignore
+  }
+}
+
+async function publishMenuBundle(items: MenuItem[], uid: string): Promise<void> {
+  const sorted = sortMenuList(items).slice(0, 300);
+  const version = Date.now();
+  let bundleItems = sorted.map((it) => cleanMenuItemForBundle(it, false));
+  let hasExternalImages = false;
+
+  try {
+    const approxBytes = new Blob([JSON.stringify(bundleItems)]).size;
+    if (approxBytes > MAX_BUNDLE_JSON_BYTES) {
+      bundleItems = sorted.map((it) => cleanMenuItemForBundle(it, true));
+      hasExternalImages = true;
+    }
+  } catch {
+    // ignore blob measurement fallback
+  }
+
+  try {
+    await setDoc(doc(db, 'store_config', 'menu_catalog'), {
+      items: bundleItems,
+      version,
+      hasExternalImages,
+      updatedAt: serverTimestamp(),
+      updatedBy: uid.slice(0, 128),
+    });
+    writeCachedMenuVersion(version);
+    await bumpMenuVersionInStoreConfig(version);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, MENU_BUNDLE_PATH);
+  }
 }
 
 export const MenuStore = {
@@ -732,17 +836,134 @@ export const MenuStore = {
     return LEGEND_MENU;
   },
 
-  saveMenu(items: MenuItem[]) {
+  saveMenu(items: MenuItem[], version?: number) {
     if (typeof window === 'undefined') return;
     try {
       localStorage.setItem(MENU_STORAGE_KEY, JSON.stringify(items));
+      if (version && version > 0) {
+        writeCachedMenuVersion(version);
+      }
       window.dispatchEvent(new CustomEvent('legend_menu_catalog_changed', { detail: items }));
     } catch (e) {
       console.warn('Failed to save menu catalog:', e);
     }
   },
 
+  /**
+   * Customer-side ultra-lean sync:
+   * - Uses localStorage cache immediately (0 reads if menuVersion matches store_config/public)
+   * - Fetches 1 bundled document (store_config/menu_catalog) only on first visit or when Super Admin updates menu
+   * - Avoids attaching ~78-document real-time listeners on thousands of customer phones
+   */
   subscribe(callback: (items: MenuItem[]) => void): () => void {
+    let isDisposed = false;
+    let isFetching = false;
+    let lastAttemptedVersion = -1;
+
+    const fetchFromIndividualCollectionFallback = async () => {
+      const existingSnap = await getDocs(collection(db, MENU_COLLECTION));
+      if (isDisposed || existingSnap.empty) return;
+      const items = existingSnap.docs.map((d) =>
+        normalizeRawMenuItem(d.data() as Record<string, any>, d.id)
+      );
+      const sorted = sortMenuList(items);
+      this.saveMenu(sorted);
+      callback(sorted);
+    };
+
+    const fetchBundledMenu = async (expectedVersion?: number) => {
+      if (isDisposed || isFetching) return;
+      if (expectedVersion !== undefined && lastAttemptedVersion === expectedVersion) return;
+
+      isFetching = true;
+      if (expectedVersion !== undefined) {
+        lastAttemptedVersion = expectedVersion;
+      }
+
+      try {
+        const bundleSnap = await getDoc(doc(db, 'store_config', 'menu_catalog'));
+        if (isDisposed) return;
+
+        if (bundleSnap.exists()) {
+          const bData = bundleSnap.data();
+          const bundleVersion =
+            typeof bData.version === 'number' && bData.version > 0
+              ? bData.version
+              : expectedVersion || Date.now();
+          const hasExternalImages = Boolean(bData.hasExternalImages);
+
+          if (hasExternalImages) {
+            await fetchFromIndividualCollectionFallback();
+            writeCachedMenuVersion(bundleVersion);
+            return;
+          }
+
+          if (Array.isArray(bData.items) && bData.items.length > 0) {
+            const items = bData.items
+              .filter((it): it is Record<string, any> => Boolean(it && typeof it === 'object'))
+              .map((it) => normalizeRawMenuItem(it));
+            const sorted = sortMenuList(items);
+            this.saveMenu(sorted, bundleVersion);
+            callback(sorted);
+            return;
+          }
+        }
+
+        // Legacy fallback if Super Admin has not yet generated menu_catalog bundle
+        await fetchFromIndividualCollectionFallback();
+      } catch (error) {
+        lastAttemptedVersion = -1;
+        console.warn('Gagal mengambil bundel katalog menu:', error);
+      } finally {
+        isFetching = false;
+      }
+    };
+
+    // Initial decision: fetch once if cache version is empty or out-of-date
+    const cachedVersion = readCachedMenuVersion();
+    let knownRemoteVersion = 0;
+    try {
+      knownRemoteVersion = Number(localStorage.getItem(REMOTE_MENU_VERSION_KEY) || '0') || 0;
+    } catch {
+      knownRemoteVersion = 0;
+    }
+
+    if (cachedVersion <= 0 || (knownRemoteVersion > 0 && cachedVersion !== knownRemoteVersion)) {
+      void fetchBundledMenu(knownRemoteVersion > 0 ? knownRemoteVersion : undefined);
+    }
+
+    const handleRemoteVersionChanged = (e: Event) => {
+      const remoteVer = Number((e as CustomEvent<number>).detail || 0);
+      if (!remoteVer || remoteVer <= 0) return;
+      const currentCachedVer = readCachedMenuVersion();
+      if (currentCachedVer !== remoteVer) {
+        void fetchBundledMenu(remoteVer);
+      }
+    };
+
+    const handleLocalEvent = (e: Event) => {
+      const custom = e as CustomEvent<MenuItem[]>;
+      if (Array.isArray(custom.detail)) {
+        callback(custom.detail);
+      }
+    };
+
+    window.addEventListener('legend_remote_menu_version_changed', handleRemoteVersionChanged);
+    window.addEventListener('legend_menu_catalog_changed', handleLocalEvent);
+
+    return () => {
+      isDisposed = true;
+      window.removeEventListener('legend_remote_menu_version_changed', handleRemoteVersionChanged);
+      window.removeEventListener('legend_menu_catalog_changed', handleLocalEvent);
+    };
+  },
+
+  /**
+   * Super Admin real-time listener on /menu_items for live CRUD & auto-publishing 1-read catalog bundle.
+   */
+  subscribeAdmin(callback: (items: MenuItem[]) => void): () => void {
+    let checkedInitialBundle = false;
+
     const unsubFirestore = onSnapshot(
       collection(db, MENU_COLLECTION),
       (snapshot) => {
@@ -750,25 +971,33 @@ export const MenuStore = {
           callback(this.getMenu());
           return;
         }
-        const items: MenuItem[] = snapshot.docs.map((d) => {
-          const data = d.data();
-          return {
-            id: String(data.id || d.id),
-            name: String(data.name || ''),
-            category: (data.category || 'main_course') as MenuItem['category'],
-            subCategory: typeof data.subCategory === 'string' ? data.subCategory : undefined,
-            price: Number(data.price) || 0,
-            description: String(data.description || ''),
-            image: typeof data.image === 'string' ? data.image : undefined,
-            isPopular: typeof data.isPopular === 'boolean' ? data.isPopular : undefined,
-            options: Array.isArray(data.options)
-              ? data.options.filter((x): x is string => typeof x === 'string')
-              : undefined,
-          };
-        });
+        const items: MenuItem[] = snapshot.docs.map((d) =>
+          normalizeRawMenuItem(d.data() as Record<string, any>, d.id)
+        );
         const sorted = sortMenuList(items);
         this.saveMenu(sorted);
         callback(sorted);
+
+        // One-time bootstrap sync so store_config/menu_catalog exists & matches admin catalog
+        if (!checkedInitialBundle) {
+          checkedInitialBundle = true;
+          const user = auth.currentUser;
+          if (user) {
+            void getDoc(doc(db, 'store_config', 'menu_catalog'))
+              .then((bundleSnap) => {
+                const bundleLen =
+                  bundleSnap.exists() && Array.isArray(bundleSnap.data().items)
+                    ? bundleSnap.data().items.length
+                    : -1;
+                if (!bundleSnap.exists() || bundleLen !== sorted.length) {
+                  return publishMenuBundle(sorted, user.uid);
+                }
+              })
+              .catch(() => {
+                // ignore initial bundle check failure
+              });
+          }
+        }
       },
       (error) => {
         handleFirestoreError(error, OperationType.LIST, MENU_COLLECTION);
@@ -803,6 +1032,7 @@ export const MenuStore = {
       }
       await batch.commit();
       this.saveMenu(LEGEND_MENU);
+      await publishMenuBundle(LEGEND_MENU, user.uid);
       return true;
     } catch (error) {
       handleFirestoreError(error, OperationType.WRITE, MENU_COLLECTION);
@@ -815,7 +1045,7 @@ export const MenuStore = {
       ...item,
       id: rawId.replace(/[^a-zA-Z0-9_-]/g, '-'),
     };
-    const updated = [newItem, ...this.getMenu()];
+    const updated = sortMenuList([newItem, ...this.getMenu()]);
     this.saveMenu(updated);
 
     const user = auth.currentUser;
@@ -823,6 +1053,7 @@ export const MenuStore = {
       const { safeId, payload } = sanitizeMenuPayload(newItem, user.uid);
       try {
         await setDoc(doc(db, MENU_COLLECTION, safeId), payload);
+        await publishMenuBundle(updated, user.uid);
       } catch (error) {
         handleFirestoreError(error, OperationType.CREATE, `${MENU_COLLECTION}/${safeId}`);
       }
@@ -833,7 +1064,9 @@ export const MenuStore = {
 
   async updateItem(updatedItem: MenuItem): Promise<void> {
     const list = this.getMenu();
-    const updated = list.map((m) => (m.id === updatedItem.id ? updatedItem : m));
+    const updated = sortMenuList(
+      list.map((m) => (m.id === updatedItem.id ? updatedItem : m))
+    );
     this.saveMenu(updated);
 
     const user = auth.currentUser;
@@ -841,6 +1074,7 @@ export const MenuStore = {
       const { safeId, payload } = sanitizeMenuPayload(updatedItem, user.uid);
       try {
         await setDoc(doc(db, MENU_COLLECTION, safeId), payload);
+        await publishMenuBundle(updated, user.uid);
       } catch (error) {
         handleFirestoreError(error, OperationType.UPDATE, `${MENU_COLLECTION}/${safeId}`);
       }
@@ -857,6 +1091,7 @@ export const MenuStore = {
       const safeId = id.replace(/[^a-zA-Z0-9_-]/g, '-');
       try {
         await deleteDoc(doc(db, MENU_COLLECTION, safeId));
+        await publishMenuBundle(updated, user.uid);
       } catch (error) {
         handleFirestoreError(error, OperationType.DELETE, `${MENU_COLLECTION}/${safeId}`);
       }
@@ -874,6 +1109,7 @@ export const MenuStore = {
           batch.set(doc(db, MENU_COLLECTION, safeId), payload);
         }
         await batch.commit();
+        await publishMenuBundle(LEGEND_MENU, user.uid);
       } catch (error) {
         handleFirestoreError(error, OperationType.WRITE, MENU_COLLECTION);
       }
