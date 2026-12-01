@@ -181,6 +181,14 @@ export default function App() {
       return false;
     }
   });
+  const [customerSessionStartedAt, setCustomerSessionStartedAt] = useState<number>(() => {
+    try {
+      const saved = sessionStorage.getItem('legend_customer_session_started_at');
+      return saved ? Number(saved) || 0 : 0;
+    } catch {
+      return 0;
+    }
+  });
 
   // Modal to prompt customer for Name and Email right after QR scan
   const [isCustomerProfileModalOpen, setIsCustomerProfileModalOpen] = useState(false);
@@ -297,6 +305,11 @@ export default function App() {
     setIsTableLocked(true);
     try {
       sessionStorage.setItem('legend_scanned_table', newTable);
+      if (activeTableOrders.length === 0) {
+        const now = Date.now();
+        setCustomerSessionStartedAt(now);
+        sessionStorage.setItem('legend_customer_session_started_at', String(now));
+      }
     } catch {
       // ignore
     }
@@ -320,6 +333,11 @@ export default function App() {
       sessionStorage.setItem('legend_customer_whatsapp', savedWhatsapp);
       sessionStorage.setItem('legend_profile_locked', 'true');
       sessionStorage.setItem('legend_scanned_table', tableNumber);
+      if (activeTableOrders.length === 0) {
+        const now = Date.now();
+        setCustomerSessionStartedAt(now);
+        sessionStorage.setItem('legend_customer_session_started_at', String(now));
+      }
     } catch {
       // ignore
     }
@@ -410,12 +428,47 @@ export default function App() {
   // Multiple active orders support for this table (e.g. repeat orders)
   const [activeOrderTabIdx, setActiveOrderTabIdx] = useState(0);
 
+  const isOrderOwnedByCurrentCustomer = React.useCallback(
+    (o: StoreOrder) => {
+      if (!isTableLocked || !isProfileLocked) return false;
+      const cleanCurrentName = customerName.trim().toLowerCase();
+      if (!cleanCurrentName) return false;
+
+      const myOrderIds = new Set(OrderStore.getMyOrderIds());
+      if (!myOrderIds.has(o.id)) return false;
+
+      if (o.tableNumber !== tableNumber) return false;
+
+      const orderName = (o.customerName || '').trim().toLowerCase();
+      if (!orderName || orderName !== cleanCurrentName) return false;
+
+      const cleanCurrentEmail = customerEmail.trim().toLowerCase();
+      const orderEmail = (o.customerEmail || '').trim().toLowerCase();
+      if (cleanCurrentEmail && orderEmail && orderEmail !== cleanCurrentEmail) {
+        return false;
+      }
+
+      const cleanCurrentWa = customerWhatsapp.trim();
+      const orderWa = (o.customerWhatsapp || '').trim();
+      if (cleanCurrentWa && orderWa && orderWa !== cleanCurrentWa) {
+        return false;
+      }
+
+      return true;
+    },
+    [isTableLocked, isProfileLocked, tableNumber, customerName, customerEmail, customerWhatsapp]
+  );
+
   const activeTableOrders = useMemo(() => {
-    if (!isTableLocked) return [];
-    return allOrders.filter(
-      (o) => o.tableNumber === tableNumber && o.status !== 'lunas' && o.status !== 'batal'
-    );
-  }, [allOrders, tableNumber, isTableLocked]);
+    return allOrders
+      .filter(
+        (o) =>
+          isOrderOwnedByCurrentCustomer(o) &&
+          o.status !== 'lunas' &&
+          o.status !== 'batal'
+      )
+      .sort((a, b) => b.timestamp - a.timestamp);
+  }, [allOrders, isOrderOwnedByCurrentCustomer]);
 
   const activeTableOrder = useMemo(() => {
     if (activeTableOrders.length === 0) return null;
@@ -446,11 +499,20 @@ export default function App() {
     }
   }, [activeTableOrder, isSoundMuted, isCashierRoute]);
 
-  // Find the latest completed/lunas order for this table
+  // Find the latest unrated completed/lunas order for this session & customer identity
   const finishedTableOrder = useMemo(() => {
-    if (isCashierRoute || !isTableLocked) return undefined;
-    return allOrders.find((o) => o.tableNumber === tableNumber && o.status === 'lunas');
-  }, [allOrders, tableNumber, isCashierRoute, isTableLocked]);
+    if (isCashierRoute) return undefined;
+    const matchedLunas = allOrders
+      .filter(
+        (o) =>
+          isOrderOwnedByCurrentCustomer(o) &&
+          o.status === 'lunas' &&
+          !o.rating &&
+          o.timestamp >= customerSessionStartedAt
+      )
+      .sort((a, b) => b.timestamp - a.timestamp);
+    return matchedLunas[0];
+  }, [allOrders, isCashierRoute, isOrderOwnedByCurrentCustomer, customerSessionStartedAt]);
 
   // Customer satisfaction rating state (Bintang 1-5)
   const [isRatingModalOpen, setIsRatingModalOpen] = useState(false);
@@ -459,6 +521,23 @@ export default function App() {
   const [ratingFeedback, setRatingFeedback] = useState('');
   const [ratingAspects, setRatingAspects] = useState<string[]>([]);
   const [ratingSubmittedSuccess, setRatingSubmittedSuccess] = useState(false);
+  const [lastRatedOrder, setLastRatedOrder] = useState<StoreOrder | null>(null);
+
+  const ratingModalOrder = finishedTableOrder || (ratingSubmittedSuccess ? lastRatedOrder : null);
+
+  // Sync or reset rating form inputs whenever the active finished order changes or modal opens
+  useEffect(() => {
+    if (finishedTableOrder?.rating) {
+      setRatingStars(finishedTableOrder.rating.stars || 5);
+      setRatingFeedback(finishedTableOrder.rating.feedback || '');
+      setRatingAspects(finishedTableOrder.rating.aspects || []);
+    } else if (!ratingSubmittedSuccess) {
+      setRatingStars(5);
+      setRatingFeedback('');
+      setRatingAspects([]);
+    }
+    setRatingHoverStars(0);
+  }, [finishedTableOrder?.id, isRatingModalOpen, ratingSubmittedSuccess]);
 
   // Auto-prompt rating modal once when order is marked 'lunas' and has no rating yet
   const hasAutoPromptedRatingRef = React.useRef<string | null>(null);
@@ -488,7 +567,10 @@ export default function App() {
     e.preventDefault();
     if (!finishedTableOrder) return;
 
-    OrderStore.submitRating(finishedTableOrder.id, {
+    const targetOrder = finishedTableOrder;
+    setLastRatedOrder(targetOrder);
+
+    OrderStore.submitRating(targetOrder.id, {
       stars: ratingStars,
       feedback: ratingFeedback.trim() || undefined,
       aspects: ratingAspects.length > 0 ? ratingAspects : undefined,
@@ -499,6 +581,7 @@ export default function App() {
     setTimeout(() => {
       setIsRatingModalOpen(false);
       setRatingSubmittedSuccess(false);
+      setLastRatedOrder(null);
       showToast('Terima kasih atas ulasan bintang Anda!');
     }, 1500);
   };
@@ -2849,7 +2932,7 @@ export default function App() {
 
         {/* Customer Satisfaction Rating Modal (Bintang 1-5) */}
         <AnimatePresence>
-          {isRatingModalOpen && finishedTableOrder && (
+          {isRatingModalOpen && ratingModalOrder && (
             <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
               <motion.div
                 initial={{ opacity: 0 }}
@@ -2878,7 +2961,7 @@ export default function App() {
                         Evaluasi Kepuasan Pelanggan
                       </h3>
                       <p className={`text-[10px] font-mono ${isDark ? 'text-neutral-400' : 'text-neutral-500'}`}>
-                        {finishedTableOrder.tableNumber} · {finishedTableOrder.orderNumber}
+                        {ratingModalOrder.tableNumber} · {ratingModalOrder.orderNumber}
                       </p>
                     </div>
                   </div>

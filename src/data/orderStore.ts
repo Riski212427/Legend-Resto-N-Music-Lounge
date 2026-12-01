@@ -166,6 +166,10 @@ function mapDocToOrder(
 }
 
 export const OrderStore = {
+  getMyOrderIds(): string[] {
+    return getMyOrderIds();
+  },
+
   getOrders(): StoreOrder[] {
     if (typeof window === 'undefined') return [];
     try {
@@ -612,9 +616,11 @@ export const OrderStore = {
             const existingLocal = localOrders.find((o) => o.id === orderId);
             const mergedOrder = mapDocToOrder(orderId, snap.data(), null, existingLocal);
 
-            const nextOrders = existingLocal
-              ? localOrders.map((o) => (o.id === orderId ? mergedOrder : o))
-              : [mergedOrder, ...localOrders];
+            const nextOrders = (
+              existingLocal
+                ? localOrders.map((o) => (o.id === orderId ? mergedOrder : o))
+                : [mergedOrder, ...localOrders]
+            ).sort((a, b) => b.timestamp - a.timestamp);
 
             this.saveOrders(nextOrders);
             callback(nextOrders);
