@@ -77,22 +77,6 @@ export interface PlacedOrder {
   notes?: string;
 }
 
-const TABLES = [
-  'Meja 01',
-  'Meja 02',
-  'Meja 03',
-  'Meja 04',
-  'Meja 05',
-  'Meja 06',
-  'Meja 07',
-  'Meja 08',
-  'Meja 09',
-  'Meja 10',
-  'Meja 11',
-  'Meja 12',
-  'Meja 13',
-];
-
 const formatRupiah = (val: number) =>
   new Intl.NumberFormat('id-ID', {
     style: 'currency',
@@ -165,7 +149,6 @@ export default function App() {
       return false;
     }
   });
-  const [isTableModalOpen, setIsTableModalOpen] = useState(false);
   const [cart, setCart] = useState<CartItem[]>([]);
   const [isCartOpen, setIsCartOpen] = useState(false);
   
@@ -345,17 +328,6 @@ export default function App() {
     showToast(`Data pemesan ${savedName} & ${tableNumber} tercatat! Data otomatis terkunci saat memesan.`);
   };
 
-  const handleChangeTableFromProfile = (newTable: string) => {
-    setTableNumber(newTable);
-    setIsTableLocked(true);
-    try {
-      sessionStorage.setItem('legend_scanned_table', newTable);
-    } catch {
-      // ignore
-    }
-    showToast(`Nomor meja berhasil dipindahkan ke ${newTable}.`);
-  };
-
   // Helper to check if current URL is a dedicated Cashier / POS route
   const checkIsCashierURL = (): boolean => {
     if (typeof window === 'undefined') return false;
@@ -439,10 +411,11 @@ export default function App() {
   const [activeOrderTabIdx, setActiveOrderTabIdx] = useState(0);
 
   const activeTableOrders = useMemo(() => {
+    if (!isTableLocked) return [];
     return allOrders.filter(
       (o) => o.tableNumber === tableNumber && o.status !== 'lunas' && o.status !== 'batal'
     );
-  }, [allOrders, tableNumber]);
+  }, [allOrders, tableNumber, isTableLocked]);
 
   const activeTableOrder = useMemo(() => {
     if (activeTableOrders.length === 0) return null;
@@ -475,9 +448,9 @@ export default function App() {
 
   // Find the latest completed/lunas order for this table
   const finishedTableOrder = useMemo(() => {
-    if (isCashierRoute) return undefined;
+    if (isCashierRoute || !isTableLocked) return undefined;
     return allOrders.find((o) => o.tableNumber === tableNumber && o.status === 'lunas');
-  }, [allOrders, tableNumber, isCashierRoute]);
+  }, [allOrders, tableNumber, isCashierRoute, isTableLocked]);
 
   // Customer satisfaction rating state (Bintang 1-5)
   const [isRatingModalOpen, setIsRatingModalOpen] = useState(false);
@@ -668,6 +641,13 @@ export default function App() {
     e.preventDefault();
     if (cart.length === 0) return;
 
+    if (!isTableLocked) {
+      setIsCartOpen(false);
+      setIsScannerOpen(true);
+      showToast('Wajib memindai QR Code di meja Anda terlebih dahulu sebelum memesan.');
+      return;
+    }
+
     // Verify customer identity, email, and WhatsApp for receipt
     if (!customerName.trim() || !customerEmail.trim() || !customerWhatsapp.trim()) {
       setIsCustomerProfileModalOpen(true);
@@ -796,7 +776,7 @@ export default function App() {
             >
               <BrandLogo size="sm" />
             </button>
-            {isTableLocked ? (
+            {isTableLocked && (
               <div
                 className="flex items-center gap-1.5 mt-0.5"
                 title="Nomor meja dan nama pemesan terkunci otomatis dari hasil scan QR"
@@ -812,21 +792,6 @@ export default function App() {
                   )}
                 </span>
               </div>
-            ) : (
-              <button
-                type="button"
-                onClick={() => setIsTableModalOpen(true)}
-                className={`text-xs flex items-center gap-1 mt-0.5 transition-colors cursor-pointer text-left bg-transparent border-none p-0 focus:outline-none ${
-                  isDark ? 'text-neutral-400 hover:text-amber-300' : 'text-neutral-600 hover:text-amber-600'
-                }`}
-                title="Klik untuk memilih nomor meja"
-              >
-                <span>Pesanan:</span>
-                <strong className="text-amber-500 underline font-semibold">
-                  {tableNumber}
-                </strong>
-                <span className={`text-[10px] ${isDark ? 'text-neutral-500' : 'text-neutral-400'}`}>· Ubah</span>
-              </button>
             )}
           </div>
 
@@ -854,10 +819,12 @@ export default function App() {
                   ? 'bg-neutral-800 hover:bg-neutral-700 text-amber-400 hover:text-amber-300 border-neutral-700/80'
                   : 'bg-neutral-100 hover:bg-neutral-200 text-amber-600 hover:text-amber-700 border-neutral-300'
               }`}
-              title="Pindai QR meja baru dengan kamera ponsel"
+              title={isTableLocked ? 'Pindai QR meja baru dengan kamera ponsel' : 'Wajib pindai QR Code meja dengan kamera ponsel'}
             >
               <Camera className="w-4 h-4 stroke-[2]" />
-              <span className="text-[11px] font-bold hidden xs:inline sm:inline">Pindah Meja</span>
+              <span className="text-[11px] font-bold hidden xs:inline sm:inline">
+                {isTableLocked ? 'Pindah Meja' : 'Scan Meja'}
+              </span>
             </button>
 
             <button
@@ -1736,115 +1703,6 @@ export default function App() {
           )}
         </AnimatePresence>
 
-        {/* Table Selector Modal Animated (Dapat dibuka kapan saja untuk ganti meja / buka kunci) */}
-        <AnimatePresence>
-          {isTableModalOpen && (
-            <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
-              <motion.div
-                initial={{ opacity: 0 }}
-                animate={{ opacity: 1 }}
-                exit={{ opacity: 0 }}
-                onClick={() => setIsTableModalOpen(false)}
-                className="fixed inset-0 bg-black/75 backdrop-blur-xs"
-              />
-              <motion.div
-                initial={{ opacity: 0, scale: 0.92, y: 15 }}
-                animate={{ opacity: 1, scale: 1, y: 0 }}
-                exit={{ opacity: 0, scale: 0.95, y: 10 }}
-                transition={{ type: 'spring', damping: 25, stiffness: 350 }}
-                className={`relative w-full max-w-sm ${
-                  isDark ? 'bg-neutral-900 border-neutral-800 text-neutral-100' : 'bg-white border-neutral-200 text-neutral-900 shadow-2xl'
-                } border rounded-3xl p-5 shadow-2xl space-y-4 z-10 transition-colors`}
-              >
-                <div className={`flex items-center justify-between pb-2 border-b ${isDark ? 'border-neutral-800' : 'border-neutral-200'}`}>
-                  <div>
-                    <h3 className="text-sm font-bold text-amber-500">Pilih / Ganti Nomor Meja</h3>
-                    <p className={`text-[11px] ${isDark ? 'text-neutral-400' : 'text-neutral-500'}`}>
-                      {isTableLocked ? `Saat ini terverifikasi pada ${tableNumber}` : 'Total 13 meja makan aktif'}
-                    </p>
-                  </div>
-                  <button
-                    onClick={() => setIsTableModalOpen(false)}
-                    className="p-1 text-neutral-400 hover:text-neutral-200 rounded-lg cursor-pointer"
-                  >
-                    <X className="w-4 h-4" />
-                  </button>
-                </div>
-
-                {isTableLocked && (
-                  <div className={`p-2.5 rounded-xl border text-[11px] flex items-center justify-between gap-2 ${
-                    isDark ? 'bg-amber-500/10 border-amber-500/30 text-amber-300' : 'bg-amber-50 border-amber-300 text-amber-900'
-                  }`}>
-                    <div className="flex items-center gap-1.5 min-w-0">
-                      <Lock className="w-3.5 h-3.5 text-amber-500 shrink-0" />
-                      <span className="truncate font-semibold">Terkunci: {tableNumber}</span>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setIsTableLocked(false);
-                        try {
-                          sessionStorage.removeItem('legend_scanned_table');
-                        } catch {}
-                        showToast('Kunci meja dibuka. Anda bebas memilih meja mana saja.');
-                      }}
-                      className="px-2 py-1 bg-amber-500 hover:bg-amber-400 text-neutral-950 font-bold rounded-lg text-[10px] shrink-0 transition-colors"
-                    >
-                      Buka Kunci
-                    </button>
-                  </div>
-                )}
-
-                <div className="grid grid-cols-3 gap-2">
-                  {TABLES.map((tbl) => (
-                    <button
-                      key={tbl}
-                      onClick={() => {
-                        setTableNumber(tbl);
-                        setIsTableLocked(true);
-                        try {
-                          sessionStorage.setItem('legend_scanned_table', tbl);
-                        } catch {}
-                        setIsTableModalOpen(false);
-                        showToast(`Nomor meja beralih ke ${tbl}!`);
-                      }}
-                      className={`py-2.5 px-2 rounded-xl text-xs font-bold text-center transition-all cursor-pointer ${
-                        tbl === tableNumber
-                          ? 'bg-amber-500 text-neutral-950 ring-2 ring-amber-400 shadow-md font-black'
-                          : isDark
-                          ? 'bg-neutral-800 text-neutral-300 hover:bg-neutral-700'
-                          : 'bg-neutral-100 text-neutral-800 hover:bg-neutral-200 border border-neutral-200'
-                      }`}
-                    >
-                      {tbl}
-                    </button>
-                  ))}
-                </div>
-
-                {/* Quick Camera Scan shortcut */}
-                <div className={`pt-3 border-t flex items-center justify-between text-[11px] ${isDark ? 'border-neutral-800' : 'border-neutral-200'}`}>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setIsTableModalOpen(false);
-                      setIsScannerOpen(true);
-                    }}
-                    className={`font-semibold flex items-center gap-1.5 transition-colors cursor-pointer ${
-                      isDark ? 'text-neutral-400 hover:text-amber-300' : 'text-neutral-600 hover:text-amber-600'
-                    }`}
-                  >
-                    <Camera className="w-3.5 h-3.5 text-amber-500" />
-                    <span>Pindai QR Meja dengan Kamera</span>
-                  </button>
-                  <span className={`text-[10px] ${isDark ? 'text-neutral-500' : 'text-neutral-400'}`}>
-                    13 Meja Tersedia
-                  </span>
-                </div>
-              </motion.div>
-            </div>
-          )}
-        </AnimatePresence>
-
         {/* Cart Drawer / Bottom Sheet Animated */}
         <AnimatePresence>
           {isCartOpen && (
@@ -2008,15 +1866,33 @@ export default function App() {
                             <label className={`block text-[11px] font-medium mb-1 ${isDark ? 'text-neutral-400' : 'text-neutral-600'}`}>
                               Nomor Meja
                             </label>
-                            <div
-                              title="Nomor meja terkunci otomatis dari scan"
-                              className={`px-3 py-2 rounded-xl border font-bold flex items-center justify-between select-none ${
-                                isDark ? 'bg-neutral-900 border-neutral-700 text-amber-400' : 'bg-white border-neutral-300 text-neutral-900'
-                              }`}
-                            >
-                              <span>{tableNumber}</span>
-                              <Lock className="w-3.5 h-3.5 text-amber-500 shrink-0" />
-                            </div>
+                            {isTableLocked ? (
+                              <div
+                                title="Nomor meja terkunci otomatis dari scan"
+                                className={`px-3 py-2 rounded-xl border font-bold flex items-center justify-between select-none ${
+                                  isDark ? 'bg-neutral-900 border-neutral-700 text-amber-400' : 'bg-white border-neutral-300 text-neutral-900'
+                                }`}
+                              >
+                                <span>{tableNumber}</span>
+                                <Lock className="w-3.5 h-3.5 text-amber-500 shrink-0" />
+                              </div>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setIsCartOpen(false);
+                                  setIsScannerOpen(true);
+                                }}
+                                className={`w-full px-3 py-2 rounded-xl border border-dashed font-bold text-xs text-left cursor-pointer flex items-center justify-between ${
+                                  isDark
+                                    ? 'border-amber-500/60 bg-amber-500/10 text-amber-400 hover:bg-amber-500/20'
+                                    : 'border-amber-500 bg-amber-100/70 text-amber-800 hover:bg-amber-100'
+                                }`}
+                              >
+                                <span>Scan QR Meja</span>
+                                <Camera className="w-3.5 h-3.5 shrink-0" />
+                              </button>
+                            )}
                           </div>
 
                           <div>
@@ -3146,7 +3022,7 @@ export default function App() {
           isOpen={isScannerOpen}
           onClose={() => setIsScannerOpen(false)}
           onScanSuccess={handleScanSuccess}
-          currentTable={tableNumber}
+          currentTable={isTableLocked ? tableNumber : 'Belum scan meja'}
         />
 
         {/* Customer Profile & E-Receipt Registration Modal (After Scan) */}
@@ -3157,9 +3033,7 @@ export default function App() {
           initialEmail={customerEmail}
           initialWhatsapp={customerWhatsapp}
           isDark={isDark}
-          availableTables={TABLES}
           onSave={handleSaveCustomerProfile}
-          onChangeTable={handleChangeTableFromProfile}
           onScanNewTable={(draftName, draftEmail, draftWhatsapp) => {
             if (draftName) setCustomerName(draftName);
             if (draftEmail) setCustomerEmail(draftEmail);

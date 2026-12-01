@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState, useCallback } from 'react';
-import { Camera, X, RefreshCw, AlertCircle, CheckCircle2, Upload, QrCode } from 'lucide-react';
+import { Camera, X, RefreshCw, AlertCircle, CheckCircle2, Upload } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
 import jsQR from 'jsqr';
 import { useTheme } from '../utils/theme';
@@ -10,12 +10,6 @@ interface CameraQRScannerProps {
   onScanSuccess: (tableNumber: string) => void;
   currentTable: string;
 }
-
-const ALL_TABLES = [
-  'Meja 01', 'Meja 02', 'Meja 03', 'Meja 04', 'Meja 05',
-  'Meja 06', 'Meja 07', 'Meja 08', 'Meja 09', 'Meja 10',
-  'Meja 11', 'Meja 12', 'Meja 13',
-];
 
 export const CameraQRScanner: React.FC<CameraQRScannerProps> = ({
   isOpen,
@@ -130,7 +124,7 @@ export const CameraQRScanner: React.FC<CameraQRScannerProps> = ({
 
     if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia) {
       setHasCameraPermission(false);
-      setErrorMessage('Kamera tidak didukung pada browser/lingkungan ini. Anda dapat memilih meja langsung di bawah.');
+      setErrorMessage('Kamera tidak didukung pada browser/lingkungan ini. Silakan unggah foto QR Code meja Anda di bawah.');
       setIsProcessing(false);
       return;
     }
@@ -158,11 +152,11 @@ export const CameraQRScanner: React.FC<CameraQRScannerProps> = ({
       setHasCameraPermission(false);
       const errName = err?.name || '';
       if (errName === 'NotAllowedError' || errName === 'PermissionDeniedError' || errName === 'SecurityError') {
-        setErrorMessage('Akses kamera tidak diizinkan oleh browser atau dibatasi oleh izin iframe. Anda dapat memilih nomor meja langsung di bawah atau mengunggah foto QR.');
+        setErrorMessage('Akses kamera tidak diizinkan oleh browser atau dibatasi oleh izin iframe. Silakan izinkan kamera atau unggah foto QR Code meja Anda di bawah.');
       } else if (errName === 'NotFoundError') {
-        setErrorMessage('Kamera tidak ditemukan pada perangkat ini.');
+        setErrorMessage('Kamera tidak ditemukan pada perangkat ini. Silakan unggah foto QR Code meja Anda di bawah.');
       } else {
-        setErrorMessage('Kamera tidak dapat diakses saat ini. Silakan pilih meja langsung dari daftar di bawah.');
+        setErrorMessage('Kamera tidak dapat diakses saat ini. Silakan coba lagi atau unggah foto QR Code meja Anda di bawah.');
       }
     } finally {
       setIsProcessing(false);
@@ -332,14 +326,14 @@ export const CameraQRScanner: React.FC<CameraQRScannerProps> = ({
               )}
             </div>
 
-            {/* Action Controls & Accessible Table Selector */}
-            <div className={`p-4 border-t space-y-3 max-h-56 overflow-y-auto ${
+            {/* Action Controls (Scan Required) */}
+            <div className={`p-4 border-t space-y-2.5 ${
               isDark ? 'bg-neutral-900 border-neutral-800' : 'bg-white border-neutral-200'
             }`}>
               <div className="flex items-center gap-2">
-                <label className={`flex-1 py-2 px-3 text-xs font-semibold rounded-xl cursor-pointer text-center flex items-center justify-center gap-1.5 border transition-colors ${
+                <label className={`flex-1 py-2.5 px-3 text-xs font-semibold rounded-xl cursor-pointer text-center flex items-center justify-center gap-1.5 border transition-colors ${
                   isDark
-                    ? 'bg-neutral-800 hover:bg-neutral-700 text-neutral-300 border-neutral-700'
+                    ? 'bg-neutral-800 hover:bg-neutral-700 text-neutral-200 border-neutral-700'
                     : 'bg-neutral-100 hover:bg-neutral-200 text-neutral-800 border-neutral-300'
                 }`}>
                   <Upload className={`w-3.5 h-3.5 ${isDark ? 'text-amber-400' : 'text-amber-600'}`} />
@@ -352,42 +346,9 @@ export const CameraQRScanner: React.FC<CameraQRScannerProps> = ({
                   />
                 </label>
               </div>
-
-              {/* Direct Table Selector (Fallback when camera is unavailable) */}
-              <div className={`pt-2 border-t ${isDark ? 'border-neutral-800' : 'border-neutral-200'}`}>
-                <div className="flex items-center justify-between mb-1.5">
-                  <span className={`text-[10px] font-semibold ${isDark ? 'text-neutral-400' : 'text-neutral-600'}`}>
-                    Pilih Nomor Meja Baru Langsung:
-                  </span>
-                  <span className={`text-[9px] font-semibold ${isDark ? 'text-amber-400/80' : 'text-amber-700'}`}>Meja 01 - 13</span>
-                </div>
-                <div className="grid grid-cols-4 gap-1.5">
-                  {ALL_TABLES.map((tbl) => {
-                    const isCurrent = tbl === currentTable;
-                    return (
-                      <button
-                        key={tbl}
-                        type="button"
-                        onClick={() => {
-                          handleFoundCode(`https://legend-resto.app/?meja=${tbl.replace('Meja ', '')}`);
-                        }}
-                        disabled={isCurrent}
-                        className={`py-1.5 px-1 rounded-lg text-[10px] font-bold text-center border transition-all cursor-pointer ${
-                          isCurrent
-                            ? isDark
-                              ? 'bg-neutral-800 text-neutral-500 border-neutral-800 opacity-50 cursor-not-allowed'
-                              : 'bg-neutral-100 text-neutral-400 border-neutral-200 opacity-60 cursor-not-allowed'
-                            : isDark
-                            ? 'bg-neutral-800/90 text-neutral-200 border-neutral-700 hover:bg-amber-500 hover:text-neutral-950 hover:border-amber-400'
-                            : 'bg-neutral-50 text-neutral-800 border-neutral-300 hover:bg-amber-500 hover:text-neutral-950 hover:border-amber-400'
-                        }`}
-                      >
-                        {tbl}
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
+              <p className={`text-[11px] text-center leading-relaxed ${isDark ? 'text-neutral-400' : 'text-neutral-600'}`}>
+                Wajib memindai QR Code yang tertera di meja (via kamera atau unggah foto QR) untuk menentukan nomor meja.
+              </p>
             </div>
           </motion.div>
         </div>
