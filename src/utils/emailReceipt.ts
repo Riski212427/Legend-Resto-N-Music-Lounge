@@ -10,11 +10,32 @@ export function isValidAppsScriptUrl(url: string): boolean {
   return /^https:\/\/script\.google\.com\/macros\/s\/.+\/exec(\?.*)?$/i.test(clean);
 }
 
+export function isValidEmailEndpointUrl(url: string): boolean {
+  const clean = url.trim();
+  if (!clean || clean.length > 400) return false;
+  if (isValidAppsScriptUrl(clean)) return true;
+  try {
+    const parsed = new URL(clean);
+    if (parsed.protocol === 'https:') return Boolean(parsed.hostname);
+    if (parsed.protocol === 'http:' && (parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1')) {
+      return true;
+    }
+    return false;
+  } catch {
+    return false;
+  }
+}
+
+export function isCustomSmtpEndpoint(url: string): boolean {
+  const clean = url.trim();
+  return isValidEmailEndpointUrl(clean) && !isValidAppsScriptUrl(clean);
+}
+
 const ENV_RECEIPT_SCRIPT_URL = (import.meta.env.VITE_RECEIPT_SCRIPT_URL || '').trim();
 
-// Hanya gunakan VITE_RECEIPT_SCRIPT_URL jika berupa URL Web App /exec yang valid;
-// jika tidak, pertahankan link Apps Script resmi yang sudah terpasang.
-export const DEFAULT_RECEIPT_SCRIPT_URL = isValidAppsScriptUrl(ENV_RECEIPT_SCRIPT_URL)
+// Gunakan VITE_RECEIPT_SCRIPT_URL jika berupa endpoint HTTPS (VPS SMTP/Brevo) atau Apps Script /exec valid;
+// jika tidak, pertahankan link Apps Script bawaan yang sudah terpasang.
+export const DEFAULT_RECEIPT_SCRIPT_URL = isValidEmailEndpointUrl(ENV_RECEIPT_SCRIPT_URL)
   ? ENV_RECEIPT_SCRIPT_URL
   : FALLBACK_RECEIPT_SCRIPT_URL;
 
@@ -55,7 +76,7 @@ export function getReceiptScriptUrl(): string {
   if (typeof window !== 'undefined') {
     try {
       const stored = localStorage.getItem(RECEIPT_SCRIPT_STORAGE_KEY);
-      if (stored && isValidAppsScriptUrl(stored)) {
+      if (stored && isValidEmailEndpointUrl(stored)) {
         return stored.trim();
       }
     } catch {
@@ -254,15 +275,16 @@ export async function sendReceiptViaAppsScript(
     };
   }
 
-  if (!isValidAppsScriptUrl(scriptUrl)) {
+  if (!isValidEmailEndpointUrl(scriptUrl)) {
     return {
       ok: false,
       status: 'error',
       message:
-        'Format URL harus berupa Google Apps Script Web App (https://script.google.com/macros/s/.../exec).',
+        'Format URL harus berupa endpoint HTTPS backend SMTP/Brevo (mis. https://api.domainanda.com/email/send-receipt) atau Google Apps Script Web App (/exec).',
     };
   }
 
+  const usingCustomSmtp = isCustomSmtpEndpoint(scriptUrl);
   const { subject, htmlBody, textBody } = buildReceiptEmailContent(order);
 
   const payload = {
@@ -279,18 +301,20 @@ export async function sendReceiptViaAppsScript(
   };
 
   try {
-    // Menggunakan text/plain agar menjadi CORS simple request (tanpa preflight OPTIONS)
-    // yang didukung penuh oleh Google Apps Script doPost(e) bila akses diset ke "Siapa saja (Anyone)".
+    // Backend VPS SMTP/Brevo memakai application/json standar, sedangkan Google Apps Script
+    // memakai text/plain agar menjadi CORS simple request tanpa preflight OPTIONS.
     const response = await fetch(scriptUrl, {
       method: 'POST',
       redirect: 'follow',
       headers: {
-        'Content-Type': 'text/plain;charset=utf-8',
+        'Content-Type': usingCustomSmtp
+          ? 'application/json'
+          : 'text/plain;charset=utf-8',
       },
       body: JSON.stringify(payload),
     });
 
-    if (response.url && response.url.includes('accounts.google.com')) {
+    if (!usingCustomSmtp && response.url && response.url.includes('accounts.google.com')) {
       return {
         ok: false,
         status: 'error',
@@ -302,7 +326,7 @@ export async function sendReceiptViaAppsScript(
     const rawText = await response.text();
     try {
       const parsed = JSON.parse(rawText);
-      if (parsed.ok) {
+      if (parsed.ok || (usingCustomSmtp && response.ok && parsed.success)) {
         return {
           ok: true,
           status: 'sent',
@@ -312,10 +336,22 @@ export async function sendReceiptViaAppsScript(
       return {
         ok: false,
         status: 'error',
-        message: parsed.error || 'Google Apps Script menolak pengiriman email.',
+        message:
+          parsed.error ||
+          parsed.message ||
+          (usingCustomSmtp
+            ? 'Server SMTP/Brevo menolak pengiriman email.'
+            : 'Google Apps Script menolak pengiriman email.'),
       };
     } catch {
-      if (rawText.trim().startsWith('<')) {
+      if (usingCustomSmtp && response.ok) {
+        return {
+          ok: true,
+          status: 'sent',
+          message: `Struk berhasil dikirim ke ${to}`,
+        };
+      }
+      if (!usingCustomSmtp && rawText.trim().startsWith('<')) {
         return {
           ok: false,
           status: 'error',
@@ -326,7 +362,9 @@ export async function sendReceiptViaAppsScript(
       return {
         ok: false,
         status: 'error',
-        message: 'Respons tidak valid dari Google Apps Script.',
+        message: usingCustomSmtp
+          ? `Server email mengembalikan HTTP ${response.status}.`
+          : 'Respons tidak valid dari Google Apps Script.',
       };
     }
   } catch (err) {
@@ -334,11 +372,57 @@ export async function sendReceiptViaAppsScript(
       ok: false,
       status: 'error',
       message:
-        'Gagal terhubung ke Google Apps Script (CORS/Akses diblokir). Pastikan URL berakhiran /exec dan di menu Terapkan > Kelola deployment bagian "Yang memiliki akses" sudah dipilih "Siapa saja (Anyone)".' +
+        (usingCustomSmtp
+          ? 'Gagal terhubung ke endpoint SMTP/Brevo VPS (pastikan server aktif, HTTPS valid, dan CORS mengizinkan domain resto).'
+          : 'Gagal terhubung ke Google Apps Script (CORS/Akses diblokir). Pastikan URL berakhiran /exec dan akses dipilih "Siapa saja (Anyone)".') +
         (err instanceof Error && err.message ? ` (${err.message})` : ''),
     };
   }
 }
+
+export const VPS_SMTP_BREVO_HANDLER_CODE = `// Jalankan di VPS Node.js (npm install express cors nodemailer)
+// Simpan SMTP_HOST, SMTP_PORT, SMTP_USER, SMTP_PASS, SMTP_FROM di file .env VPS (JANGAN di frontend)
+// Contoh Brevo (gratis 300 email/hari): SMTP_HOST=smtp-relay.brevo.com, SMTP_PORT=587
+// Contoh SMTP Domain Sendiri (cPanel/Zoho/Hostinger): sesuaikan host & port 465/587
+
+import express from 'express';
+import cors from 'cors';
+import nodemailer from 'nodemailer';
+
+const app = express();
+app.use(cors({ origin: true }));
+app.use(express.json({ limit: '1mb' }));
+
+const transporter = nodemailer.createTransport({
+  host: process.env.SMTP_HOST,
+  port: Number(process.env.SMTP_PORT || 587),
+  secure: Number(process.env.SMTP_PORT) === 465,
+  auth: {
+    user: process.env.SMTP_USER,
+    pass: process.env.SMTP_PASS,
+  },
+});
+
+app.post('/email/send-receipt', async (req, res) => {
+  try {
+    const { to, subject, htmlBody, textBody } = req.body || {};
+    if (!to || !subject) {
+      return res.status(400).json({ ok: false, error: 'Email tujuan atau subjek kosong.' });
+    }
+    await transporter.sendMail({
+      from: process.env.SMTP_FROM || '"Legend Resto \'N Music Lounge" <struk@domainanda.com>',
+      to: String(to).trim(),
+      subject: String(subject),
+      html: htmlBody || '',
+      text: textBody || '',
+    });
+    res.json({ ok: true, message: 'E-Receipt terkirim ke ' + to });
+  } catch (err) {
+    res.status(500).json({ ok: false, error: err?.message || 'Gagal mengirim email SMTP.' });
+  }
+});
+
+app.listen(4000, () => console.log('Mailer VPS aktif di port 4000'));`;
 
 export const GOOGLE_APPS_SCRIPT_CODE = `function doGet() {
   return ContentService.createTextOutput(

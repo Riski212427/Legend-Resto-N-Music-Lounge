@@ -2077,10 +2077,6 @@ export default function App() {
                             )}
                           </div>
                         </div>
-
-                        <p className={`text-[10px] leading-relaxed italic ${isDark ? 'text-neutral-400' : 'text-neutral-600'}`}>
-                          Nomor meja dan nama pemesan sudah otomatis tercatat dari scan QR dan tidak dapat diubah saat ingin memesan demi akurasi pengantaran pesanan.
-                        </p>
                       </div>
 
                       {/* Catatan / Request Khusus Seluruh Pesanan (Global Delivery Notes) */}

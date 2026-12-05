@@ -51,13 +51,7 @@ import {
   EyeOff,
   Camera,
   Image as ImageIcon,
-  Calendar,
-  Database,
-  Activity,
-  FileText,
-  Gauge,
-  Wallet,
-  Bell
+  Calendar
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { OrderStore, StoreOrder } from '../data/orderStore';
@@ -90,32 +84,13 @@ import {
 import {
   getReceiptScriptUrl,
   saveReceiptScriptUrl,
-  isValidAppsScriptUrl,
+  isValidEmailEndpointUrl,
+  isCustomSmtpEndpoint,
   sendReceiptViaAppsScript,
+  VPS_SMTP_BREVO_HANDLER_CODE,
   GOOGLE_APPS_SCRIPT_CODE
 } from '../utils/emailReceipt';
-import {
-  getWhatsappCloudConfig,
-  saveWhatsappCloudConfig,
-  isWhatsappCloudConfigured,
-  sendReceiptViaWhatsappCloud,
-  META_WA_UTILITY_TEMPLATE_GUIDE
-} from '../utils/whatsappReceipt';
-import { downloadReceiptPdf } from '../utils/receiptPdf';
-import {
-  calculateFirebaseQuotaReport,
-  createEmptyMetric,
-  fetchRecentDailyUsageMetrics,
-  getCachedUsageLimits,
-  getDailyPeriodKey,
-  getMonthlyPeriodKey,
-  recordReceiptUsageEvent,
-  saveUsageLimitsToCloud,
-  subscribeCurrentUsageMetrics,
-  subscribeUsageLimits,
-  UsageLimitsConfig,
-  UsageMetricSnapshot,
-} from '../utils/usageMonitor';
+import { recordReceiptUsageEvent } from '../utils/usageMonitor';
 import { downloadStaticQrisPng } from '../utils/qrisDownload';
 
 interface SuperAdminDashboardProps {
@@ -128,7 +103,7 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
   onLogout,
 }) => {
   const [orders, setOrders] = useState<StoreOrder[]>(() => OrderStore.getOrders());
-  const [activeTab, setActiveTab] = useState<'laporan' | 'menu' | 'qrcodes' | 'antrean' | 'kuota' | 'pengaturan'>('laporan');
+  const [activeTab, setActiveTab] = useState<'laporan' | 'menu' | 'qrcodes' | 'antrean' | 'pengaturan'>('laporan');
   const [currentTime, setCurrentTime] = useState('');
   const [searchMenuQuery, setSearchMenuQuery] = useState('');
   const [searchOrderQuery, setSearchOrderQuery] = useState('');
@@ -171,27 +146,15 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
   const [copiedScriptCode, setCopiedScriptCode] = useState(false);
   const [showScriptGuide, setShowScriptGuide] = useState(false);
 
-  // Meta WhatsApp Business Cloud API Config State
-  const [waConfig, setWaConfig] = useState(() => getWhatsappCloudConfig());
-  const [showWaToken, setShowWaToken] = useState(false);
-  const [waSavedFeedback, setWaSavedFeedback] = useState(false);
-  const [testWaNumber, setTestWaNumber] = useState('');
-  const [isTestingWa, setIsTestingWa] = useState(false);
-  const [testWaFeedback, setTestWaFeedback] = useState<{
-    type: 'success' | 'error';
-    text: string;
-  } | null>(null);
-  const [showWaGuide, setShowWaGuide] = useState(false);
-  const [copiedWaTemplate, setCopiedWaTemplate] = useState(false);
+  const [emailGuideTab, setEmailGuideTab] = useState<'smtp' | 'apps_script'>('smtp');
 
   // Collapsible sections in Tab Pengaturan
-  type SettingsSectionKey = 'qris' | 'email' | 'whatsapp' | 'staff';
+  type SettingsSectionKey = 'qris' | 'email' | 'staff';
   const [expandedSettingsSections, setExpandedSettingsSections] = useState<
     Record<SettingsSectionKey, boolean>
   >({
     qris: false,
     email: false,
-    whatsapp: false,
     staff: false,
   });
   const toggleSettingsSection = (key: SettingsSectionKey) => {
@@ -203,7 +166,6 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
     setExpandedSettingsSections({
       qris: next,
       email: next,
-      whatsapp: next,
       staff: next,
     });
   };
@@ -290,40 +252,7 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
   const [staffCreateError, setStaffCreateError] = useState<string | null>(null);
   const [staffCreateNeedsProviderEnable, setStaffCreateNeedsProviderEnable] = useState(false);
 
-  // Usage Monitoring, Limits & Billing Control State
-  const [usageLimits, setUsageLimits] = useState<UsageLimitsConfig>(() => getCachedUsageLimits());
-  const [usageLimitsDraft, setUsageLimitsDraft] = useState<UsageLimitsConfig>(() => getCachedUsageLimits());
-  const [isSavingUsageLimits, setIsSavingUsageLimits] = useState(false);
-  const [usageLimitsSavedFeedback, setUsageLimitsSavedFeedback] = useState(false);
-  const [todayUsageMetric, setTodayUsageMetric] = useState<UsageMetricSnapshot>(() =>
-    createEmptyMetric(getDailyPeriodKey(), 'daily')
-  );
-  const [monthUsageMetric, setMonthUsageMetric] = useState<UsageMetricSnapshot>(() =>
-    createEmptyMetric(getMonthlyPeriodKey(), 'monthly')
-  );
-  const [recentDailyMetrics, setRecentDailyMetrics] = useState<UsageMetricSnapshot[]>([]);
-  const [monthlyQuotaOrders, setMonthlyQuotaOrders] = useState<StoreOrder[]>([]);
-  const [isLoadingQuotaData, setIsLoadingQuotaData] = useState(false);
-
-  const loadQuotaAnalytics = async () => {
-    setIsLoadingQuotaData(true);
-    try {
-      const now = new Date();
-      const monthStartMs = new Date(now.getFullYear(), now.getMonth(), 1, 0, 0, 0, 0).getTime();
-      const [dailyHistory, monthOrders] = await Promise.all([
-        fetchRecentDailyUsageMetrics(7),
-        OrderStore.fetchOrdersByDateRange(monthStartMs, now.getTime()),
-      ]);
-      setRecentDailyMetrics(dailyHistory);
-      setMonthlyQuotaOrders(monthOrders);
-    } catch {
-      // fallback gracefully to live orders snapshot
-    } finally {
-      setIsLoadingQuotaData(false);
-    }
-  };
-
-  // Sync orders, menu catalog, store config, integration settings, usage limits & staff roles via Firestore
+  // Sync orders, menu catalog, store config, integration settings & staff roles in real-time via Firestore
   useEffect(() => {
     const unsubOrders = OrderStore.subscribeStaffOrders((updated) => {
       setOrders(updated);
@@ -344,20 +273,6 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
         setReceiptScriptUrl(settings.receiptScriptUrl);
         saveReceiptScriptUrl(settings.receiptScriptUrl);
       }
-      if (settings.waConfig) {
-        setWaConfig(settings.waConfig);
-        saveWhatsappCloudConfig(settings.waConfig);
-      }
-    });
-
-    const unsubUsageLimits = subscribeUsageLimits((limits) => {
-      setUsageLimits(limits);
-      setUsageLimitsDraft(limits);
-    });
-
-    const unsubUsageMetrics = subscribeCurrentUsageMetrics(({ today, month }) => {
-      setTodayUsageMetric(today);
-      setMonthUsageMetric(month);
     });
 
     const unsubStaffRoles = subscribeStaffRoles((roles) => {
@@ -369,33 +284,9 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
       unsubMenu();
       unsubConfig();
       unsubIntegration();
-      unsubUsageLimits();
-      unsubUsageMetrics();
       unsubStaffRoles();
     };
   }, []);
-
-  useEffect(() => {
-    if (activeTab === 'kuota') {
-      void loadQuotaAnalytics();
-    }
-  }, [activeTab]);
-
-  const effectiveQuotaOrders = monthlyQuotaOrders.length > 0 ? monthlyQuotaOrders : orders;
-  const firebaseQuotaReport = useMemo(
-    () => calculateFirebaseQuotaReport(effectiveQuotaOrders),
-    [effectiveQuotaOrders]
-  );
-  const estimatedWaCostMonthIdr = useMemo(
-    () => monthUsageMetric.waSent * (Number(usageLimits.waCostPerMessageIdr) || 0),
-    [monthUsageMetric.waSent, usageLimits.waCostPerMessageIdr]
-  );
-  const estimatedTotalMonthCostIdr = useMemo(
-    () => firebaseQuotaReport.estFirebaseCostMonthIdr + estimatedWaCostMonthIdr,
-    [firebaseQuotaReport.estFirebaseCostMonthIdr, estimatedWaCostMonthIdr]
-  );
-  const primaryFirebaseProjectId = 'legend-resto-n-music-lounge';
-  const activeSandboxProjectId = resolvedFirebaseConfig.projectId || primaryFirebaseProjectId;
 
   // Real-time clock update
   useEffect(() => {
@@ -1580,7 +1471,6 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
             { id: 'menu', label: 'Manajemen Menu & Stok', count: menuCatalog.length },
             { id: 'qrcodes', label: 'Pusat Cetak 13 QR Meja', count: 13 },
             { id: 'antrean', label: 'Pantau Antrean & Void Tiket', count: orders.length },
-            { id: 'kuota', label: 'Kuota, Email & Billing', count: null },
             { id: 'pengaturan', label: 'Pengaturan Akun & QRIS', count: null },
           ].map((tab) => {
             const isActive = activeTab === tab.id;
@@ -2456,764 +2346,7 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
           </div>
         )}
 
-        {/* TAB 5: MONITORING KUOTA EMAIL, FIREBASE & INTEGRASI BILLING */}
-        {activeTab === 'kuota' && (
-          <div className="space-y-5">
-            {/* Header & Refresh Bar */}
-            <div
-              className={`border rounded-3xl p-5 shadow-sm flex flex-col sm:flex-row sm:items-center justify-between gap-4 ${
-                isDark ? 'bg-neutral-900 border-neutral-800' : 'bg-white border-neutral-200'
-              }`}
-            >
-              <div className="flex items-start gap-3">
-                <div className="w-11 h-11 rounded-2xl bg-amber-500/15 border border-amber-500/30 text-amber-500 flex items-center justify-center shrink-0">
-                  <Gauge className="w-5 h-5" />
-                </div>
-                <div>
-                  <div className="flex flex-wrap items-center gap-2">
-                    <h3 className={`text-sm sm:text-base font-black font-serif ${isDark ? 'text-amber-400' : 'text-amber-800'}`}>
-                      Monitor Kuota Email, WhatsApp PDF &amp; Firebase Billing
-                    </h3>
-                    <span
-                      className={`px-2.5 py-0.5 rounded-full text-[10px] font-bold border uppercase tracking-wider ${
-                        usageLimits.firebasePlanMode === 'blaze'
-                          ? isDark
-                            ? 'bg-emerald-500/15 border-emerald-500/35 text-emerald-300'
-                            : 'bg-emerald-100 border-emerald-300 text-emerald-800'
-                          : isDark
-                          ? 'bg-sky-500/15 border-sky-500/35 text-sky-300'
-                          : 'bg-sky-100 border-sky-300 text-sky-800'
-                      }`}
-                    >
-                      {usageLimits.firebasePlanMode === 'blaze' ? 'Paket Blaze (Pay-as-you-go)' : 'Paket Spark (Gratis)'}
-                    </span>
-                  </div>
-                  <p className={`text-xs mt-1 leading-relaxed ${isDark ? 'text-neutral-400' : 'text-neutral-600'}`}>
-                    Pantau kuota pengiriman struk harian/bulanan secara real-time, estimasi operasi Firestore berdasarkan jumlah pesanan nyata, atur batas otomatis, dan kelola pembayaran resmi.
-                  </p>
-                </div>
-              </div>
-
-              <button
-                type="button"
-                disabled={isLoadingQuotaData}
-                onClick={() => void loadQuotaAnalytics()}
-                className={`px-3.5 py-2 rounded-xl border text-xs font-bold flex items-center gap-2 shrink-0 cursor-pointer transition-colors disabled:opacity-60 ${
-                  isDark
-                    ? 'bg-neutral-800 hover:bg-neutral-700 text-amber-400 border-amber-500/35'
-                    : 'bg-amber-50 hover:bg-amber-100 text-amber-900 border-amber-300'
-                }`}
-              >
-                {isLoadingQuotaData ? (
-                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                ) : (
-                  <Activity className="w-3.5 h-3.5" />
-                )}
-                <span>{isLoadingQuotaData ? 'Memuat Data...' : 'Perbarui Data Kuota'}</span>
-              </button>
-            </div>
-
-            {/* 4 KPI Monitoring Cards */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
-              {/* KPI 1: Email Usage Today */}
-              {(() => {
-                const emailPct = Math.min(
-                  100,
-                  Math.round((todayUsageMetric.emailSent / Math.max(1, usageLimits.dailyEmailLimit)) * 100)
-                );
-                const emailLimitReached = todayUsageMetric.emailSent >= usageLimits.dailyEmailLimit;
-                return (
-                  <div
-                    className={`border rounded-2xl p-4 space-y-2.5 ${
-                      isDark ? 'bg-neutral-900 border-neutral-800' : 'bg-white border-neutral-200'
-                    }`}
-                  >
-                    <div className="flex items-center justify-between">
-                      <span className="text-[11px] font-bold uppercase tracking-wider text-neutral-400 flex items-center gap-1.5">
-                        <Mail className="w-3.5 h-3.5 text-amber-500" />
-                        <span>Email Hari Ini</span>
-                      </span>
-                      <span
-                        className={`text-[10px] font-bold px-2 py-0.5 rounded-full border ${
-                          emailLimitReached
-                            ? 'bg-rose-500/15 border-rose-500/35 text-rose-400'
-                            : 'bg-emerald-500/15 border-emerald-500/30 text-emerald-400'
-                        }`}
-                      >
-                        {emailPct}%
-                      </span>
-                    </div>
-                    <div className="flex items-baseline gap-1.5">
-                      <span className={`text-2xl font-black font-mono tabular-nums ${isDark ? 'text-white' : 'text-neutral-900'}`}>
-                        {todayUsageMetric.emailSent}
-                      </span>
-                      <span className="text-xs font-mono text-neutral-500">
-                        / {usageLimits.dailyEmailLimit.toLocaleString('id-ID')}
-                      </span>
-                    </div>
-                    <div className={`w-full h-2 rounded-full overflow-hidden ${isDark ? 'bg-neutral-800' : 'bg-neutral-200'}`}>
-                      <div
-                        className={`h-full rounded-full transition-all ${
-                          emailLimitReached ? 'bg-rose-500' : emailPct >= 80 ? 'bg-amber-500' : 'bg-emerald-500'
-                        }`}
-                        style={{ width: `${emailPct}%` }}
-                      />
-                    </div>
-                    <div className="flex items-center justify-between text-[10px] text-neutral-500">
-                      <span>Bulan ini: {monthUsageMetric.emailSent.toLocaleString('id-ID')}</span>
-                      <span className={todayUsageMetric.emailFailed > 0 ? 'text-rose-400 font-semibold' : ''}>
-                        Gagal: {todayUsageMetric.emailFailed}
-                      </span>
-                    </div>
-                  </div>
-                );
-              })()}
-
-              {/* KPI 2: WhatsApp & PDF Today */}
-              {(() => {
-                const waPct = Math.min(
-                  100,
-                  Math.round((todayUsageMetric.waSent / Math.max(1, usageLimits.dailyWhatsappLimit)) * 100)
-                );
-                const waLimitReached = todayUsageMetric.waSent >= usageLimits.dailyWhatsappLimit;
-                return (
-                  <div
-                    className={`border rounded-2xl p-4 space-y-2.5 ${
-                      isDark ? 'bg-neutral-900 border-neutral-800' : 'bg-white border-neutral-200'
-                    }`}
-                  >
-                    <div className="flex items-center justify-between">
-                      <span className="text-[11px] font-bold uppercase tracking-wider text-neutral-400 flex items-center gap-1.5">
-                        <FileText className="w-3.5 h-3.5 text-emerald-500" />
-                        <span>WhatsApp &amp; PDF</span>
-                      </span>
-                      <span className="text-[10px] font-bold px-2 py-0.5 rounded-full border bg-emerald-500/15 border-emerald-500/30 text-emerald-400">
-                        {todayUsageMetric.waPdfSent} PDF
-                      </span>
-                    </div>
-                    <div className="flex items-baseline gap-1.5">
-                      <span className={`text-2xl font-black font-mono tabular-nums ${isDark ? 'text-white' : 'text-neutral-900'}`}>
-                        {todayUsageMetric.waSent}
-                      </span>
-                      <span className="text-xs font-mono text-neutral-500">
-                        / {usageLimits.dailyWhatsappLimit.toLocaleString('id-ID')}
-                      </span>
-                    </div>
-                    <div className={`w-full h-2 rounded-full overflow-hidden ${isDark ? 'bg-neutral-800' : 'bg-neutral-200'}`}>
-                      <div
-                        className={`h-full rounded-full transition-all ${
-                          waLimitReached ? 'bg-rose-500' : 'bg-emerald-500'
-                        }`}
-                        style={{ width: `${waPct}%` }}
-                      />
-                    </div>
-                    <div className="flex items-center justify-between text-[10px] text-neutral-500">
-                      <span>Bulan ini: {monthUsageMetric.waSent.toLocaleString('id-ID')} ({monthUsageMetric.waPdfSent} PDF)</span>
-                      <span className={todayUsageMetric.waFailed > 0 ? 'text-rose-400 font-semibold' : ''}>
-                        Gagal: {todayUsageMetric.waFailed}
-                      </span>
-                    </div>
-                  </div>
-                );
-              })()}
-
-              {/* KPI 3: Firebase Firestore Operations Today */}
-              {(() => {
-                const writeAlertHit = firebaseQuotaReport.estWritesToday >= usageLimits.dailyFirestoreWriteAlert;
-                return (
-                  <div
-                    className={`border rounded-2xl p-4 space-y-2.5 ${
-                      isDark ? 'bg-neutral-900 border-neutral-800' : 'bg-white border-neutral-200'
-                    }`}
-                  >
-                    <div className="flex items-center justify-between">
-                      <span className="text-[11px] font-bold uppercase tracking-wider text-neutral-400 flex items-center gap-1.5">
-                        <Database className="w-3.5 h-3.5 text-sky-500" />
-                        <span>Operasi Firestore</span>
-                      </span>
-                      <span
-                        className={`text-[10px] font-bold px-2 py-0.5 rounded-full border ${
-                          writeAlertHit
-                            ? 'bg-amber-500/15 border-amber-500/35 text-amber-400'
-                            : 'bg-sky-500/15 border-sky-500/30 text-sky-400'
-                        }`}
-                      >
-                        {firebaseQuotaReport.ordersToday} Order
-                      </span>
-                    </div>
-                    <div className="space-y-1.5 text-[11px]">
-                      <div>
-                        <div className="flex justify-between font-mono mb-0.5">
-                          <span className="text-neutral-400">Est. Reads</span>
-                          <span className={`font-bold ${isDark ? 'text-neutral-200' : 'text-neutral-800'}`}>
-                            {firebaseQuotaReport.estReadsToday.toLocaleString('id-ID')} / 50rb
-                          </span>
-                        </div>
-                        <div className={`w-full h-1.5 rounded-full overflow-hidden ${isDark ? 'bg-neutral-800' : 'bg-neutral-200'}`}>
-                          <div
-                            className="h-full bg-sky-500 rounded-full"
-                            style={{ width: `${firebaseQuotaReport.readQuotaPctToday}%` }}
-                          />
-                        </div>
-                      </div>
-                      <div>
-                        <div className="flex justify-between font-mono mb-0.5">
-                          <span className="text-neutral-400">Est. Writes</span>
-                          <span className={`font-bold ${writeAlertHit ? 'text-amber-400' : isDark ? 'text-neutral-200' : 'text-neutral-800'}`}>
-                            {firebaseQuotaReport.estWritesToday.toLocaleString('id-ID')} / 20rb
-                          </span>
-                        </div>
-                        <div className={`w-full h-1.5 rounded-full overflow-hidden ${isDark ? 'bg-neutral-800' : 'bg-neutral-200'}`}>
-                          <div
-                            className={`h-full rounded-full ${writeAlertHit ? 'bg-amber-500' : 'bg-indigo-500'}`}
-                            style={{ width: `${firebaseQuotaReport.writeQuotaPctToday}%` }}
-                          />
-                        </div>
-                      </div>
-                    </div>
-                    <p className="text-[10px] text-neutral-500 leading-tight">
-                      Dihitung dari {firebaseQuotaReport.ordersMonth.toLocaleString('id-ID')} order bulan ini (~4 read &amp; ~5 write/order).
-                    </p>
-                  </div>
-                );
-              })()}
-
-              {/* KPI 4: Estimated Monthly Cost vs Budget */}
-              {(() => {
-                const budgetPct = usageLimits.monthlyBudgetIdr > 0
-                  ? Math.min(100, Math.round((estimatedTotalMonthCostIdr / usageLimits.monthlyBudgetIdr) * 100))
-                  : 0;
-                const overBudget = usageLimits.monthlyBudgetIdr > 0 && estimatedTotalMonthCostIdr > usageLimits.monthlyBudgetIdr;
-                return (
-                  <div
-                    className={`border rounded-2xl p-4 space-y-2.5 ${
-                      isDark ? 'bg-neutral-900 border-neutral-800' : 'bg-white border-neutral-200'
-                    }`}
-                  >
-                    <div className="flex items-center justify-between">
-                      <span className="text-[11px] font-bold uppercase tracking-wider text-neutral-400 flex items-center gap-1.5">
-                        <Wallet className="w-3.5 h-3.5 text-purple-500" />
-                        <span>Est. Biaya Bulan Ini</span>
-                      </span>
-                      <span
-                        className={`text-[10px] font-bold px-2 py-0.5 rounded-full border ${
-                          overBudget
-                            ? 'bg-rose-500/15 border-rose-500/35 text-rose-400'
-                            : 'bg-purple-500/15 border-purple-500/30 text-purple-300'
-                        }`}
-                      >
-                        {budgetPct}% Budget
-                      </span>
-                    </div>
-                    <div className={`text-xl font-black font-mono tabular-nums ${isDark ? 'text-white' : 'text-neutral-900'}`}>
-                      {formatRupiah(estimatedTotalMonthCostIdr)}
-                    </div>
-                    <div className={`w-full h-2 rounded-full overflow-hidden ${isDark ? 'bg-neutral-800' : 'bg-neutral-200'}`}>
-                      <div
-                        className={`h-full rounded-full ${overBudget ? 'bg-rose-500' : 'bg-purple-500'}`}
-                        style={{ width: `${budgetPct}%` }}
-                      />
-                    </div>
-                    <div className="text-[10px] text-neutral-500 space-y-0.5">
-                      <div className="flex justify-between">
-                        <span>Firebase Blaze:</span>
-                        <span className="font-mono font-semibold">
-                          {firebaseQuotaReport.estFirebaseCostMonthIdr === 0 ? 'Rp0 (Dalam Kuota Gratis)' : formatRupiah(firebaseQuotaReport.estFirebaseCostMonthIdr)}
-                        </span>
-                      </div>
-                      <div className="flex justify-between">
-                        <span>Meta WA Utility:</span>
-                        <span className="font-mono font-semibold">{formatRupiah(estimatedWaCostMonthIdr)}</span>
-                      </div>
-                    </div>
-                  </div>
-                );
-              })()}
-            </div>
-
-            {/* 7-Day Real Receipt Metering Chart */}
-            <div
-              className={`border rounded-3xl p-5 space-y-4 ${
-                isDark ? 'bg-neutral-900 border-neutral-800' : 'bg-white border-neutral-200'
-              }`}
-            >
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-                <div>
-                  <h4 className={`text-xs sm:text-sm font-bold flex items-center gap-2 ${isDark ? 'text-neutral-100' : 'text-neutral-900'}`}>
-                    <BarChart3 className="w-4 h-4 text-amber-500" />
-                    <span>Aktivitas Kirim Struk Email &amp; WhatsApp PDF (7 Hari Terakhir)</span>
-                  </h4>
-                  <p className="text-[11px] text-neutral-500">
-                    Data tercatat langsung ke Firestore <code>usage_metrics</code> setiap kali kasir/sistem mengirim E-Receipt atau WA PDF.
-                  </p>
-                </div>
-                <div className="flex items-center gap-3 text-[10px] font-semibold">
-                  <span className="flex items-center gap-1 text-amber-400">
-                    <span className="w-2.5 h-2.5 rounded-sm bg-amber-500 inline-block" /> Email
-                  </span>
-                  <span className="flex items-center gap-1 text-emerald-400">
-                    <span className="w-2.5 h-2.5 rounded-sm bg-emerald-500 inline-block" /> WA PDF
-                  </span>
-                  <span className="flex items-center gap-1 text-sky-400">
-                    <span className="w-2.5 h-2.5 rounded-sm bg-sky-500 inline-block" /> WA Teks
-                  </span>
-                </div>
-              </div>
-
-              {(() => {
-                const daysToShow = recentDailyMetrics.length > 0 ? recentDailyMetrics : [todayUsageMetric];
-                const maxVal = Math.max(
-                  10,
-                  ...daysToShow.map((d) => Math.max(d.emailSent, d.waSent))
-                );
-                return (
-                  <div className="grid grid-cols-7 gap-2 sm:gap-3 items-end h-36 pt-3">
-                    {daysToShow.map((m) => {
-                      const dateLabel = m.periodKey.replace('daily_', '').split('_').slice(1).reverse().join('/');
-                      const emailH = Math.round((m.emailSent / maxVal) * 100);
-                      const waPdfH = Math.round((m.waPdfSent / maxVal) * 100);
-                      const waTextOnly = Math.max(0, m.waSent - m.waPdfSent);
-                      const waTextH = Math.round((waTextOnly / maxVal) * 100);
-                      return (
-                        <div key={m.periodKey} className="flex flex-col items-center gap-1.5 h-full justify-end">
-                          <div className="flex items-end gap-1 w-full justify-center h-24">
-                            <div
-                              className="w-2.5 sm:w-3.5 bg-amber-500/85 rounded-t-md transition-all"
-                              style={{ height: `${Math.max(m.emailSent > 0 ? 8 : 2, emailH)}%` }}
-                              title={`Email: ${m.emailSent}`}
-                            />
-                            <div
-                              className="w-2.5 sm:w-3.5 bg-emerald-500/85 rounded-t-md transition-all"
-                              style={{ height: `${Math.max(m.waPdfSent > 0 ? 8 : 2, waPdfH)}%` }}
-                              title={`WA PDF: ${m.waPdfSent}`}
-                            />
-                            <div
-                              className="w-2.5 sm:w-3.5 bg-sky-500/85 rounded-t-md transition-all"
-                              style={{ height: `${Math.max(waTextOnly > 0 ? 8 : 2, waTextH)}%` }}
-                              title={`WA Teks: ${waTextOnly}`}
-                            />
-                          </div>
-                          <div className="text-center leading-tight">
-                            <div className={`text-[10px] font-mono font-bold ${isDark ? 'text-neutral-300' : 'text-neutral-700'}`}>
-                              {dateLabel}
-                            </div>
-                            <div className="text-[9px] font-mono text-neutral-500">
-                              {m.emailSent}E · {m.waSent}W
-                            </div>
-                          </div>
-                        </div>
-                      );
-                    })}
-                  </div>
-                );
-              })()}
-            </div>
-
-            {/* Grid: Limit Guardrails Form + Official Console Billing Links */}
-            <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
-              {/* Left: Limit & Enforcement Settings (7 cols) */}
-              <div
-                className={`lg:col-span-7 border rounded-3xl p-5 space-y-4 ${
-                  isDark ? 'bg-neutral-900 border-neutral-800' : 'bg-white border-neutral-200'
-                }`}
-              >
-                <div className={`flex items-center justify-between pb-3 border-b ${isDark ? 'border-neutral-800' : 'border-neutral-200'}`}>
-                  <div className="flex items-center gap-2.5">
-                    <SlidersHorizontal className="w-4 h-4 text-amber-500" />
-                    <h4 className={`text-xs sm:text-sm font-black uppercase tracking-wider ${isDark ? 'text-amber-400' : 'text-amber-800'}`}>
-                      Atur Batas Maksimal &amp; Rem Otomatis
-                    </h4>
-                  </div>
-                  {usageLimitsSavedFeedback && (
-                    <span className="text-[11px] font-bold text-emerald-400 flex items-center gap-1">
-                      <CheckCircle2 className="w-3.5 h-3.5" /> Tersimpan ✓
-                    </span>
-                  )}
-                </div>
-
-                {/* Preset Gmail / Workspace */}
-                <div className="space-y-1.5">
-                  <span className="text-[11px] font-semibold text-neutral-400 block">
-                    Preset Cepat Batas Email Harian:
-                  </span>
-                  <div className="flex flex-wrap gap-2">
-                    {[
-                      { label: 'Gmail Gratis (95/hari)', val: 95 },
-                      { label: 'Google Workspace (1.400/hari)', val: 1400 },
-                      { label: 'SMTP Khusus / Brevo (5.000/hari)', val: 5000 },
-                    ].map((preset) => (
-                      <button
-                        key={preset.val}
-                        type="button"
-                        onClick={() =>
-                          setUsageLimitsDraft((prev) => ({
-                            ...prev,
-                            dailyEmailLimit: preset.val,
-                          }))
-                        }
-                        className={`px-2.5 py-1 rounded-lg border text-[11px] font-bold transition-colors cursor-pointer ${
-                          usageLimitsDraft.dailyEmailLimit === preset.val
-                            ? 'bg-amber-500 text-neutral-950 border-amber-400'
-                            : isDark
-                            ? 'bg-neutral-800 hover:bg-neutral-700 text-neutral-300 border-neutral-700'
-                            : 'bg-neutral-100 hover:bg-neutral-200 text-neutral-700 border-neutral-300'
-                        }`}
-                      >
-                        {preset.label}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
-                  <div className="space-y-1">
-                    <label className="text-[11px] font-semibold text-neutral-400 block">
-                      Mode Paket Firebase Aktif:
-                    </label>
-                    <select
-                      value={usageLimitsDraft.firebasePlanMode}
-                      onChange={(e) =>
-                        setUsageLimitsDraft((prev) => ({
-                          ...prev,
-                          firebasePlanMode: e.target.value === 'spark' ? 'spark' : 'blaze',
-                        }))
-                      }
-                      className={`w-full px-3 py-2 border rounded-xl text-xs font-bold focus:outline-none focus:border-amber-500 ${
-                        isDark ? 'bg-neutral-800 border-neutral-700 text-neutral-100' : 'bg-neutral-50 border-neutral-300 text-neutral-900'
-                      }`}
-                    >
-                      <option value="blaze">Blaze (Pay-as-you-go — Tetap Rp0 jika di bawah kuota gratis)</option>
-                      <option value="spark">Spark (Gratis Penuh — Terhenti saat kuota habis)</option>
-                    </select>
-                  </div>
-
-                  <div className="space-y-1">
-                    <label className="text-[11px] font-semibold text-neutral-400 block">
-                      Target Budget Maksimal / Bulan (Rp):
-                    </label>
-                    <input
-                      type="number"
-                      min={0}
-                      step={10000}
-                      value={usageLimitsDraft.monthlyBudgetIdr}
-                      onChange={(e) =>
-                        setUsageLimitsDraft((prev) => ({
-                          ...prev,
-                          monthlyBudgetIdr: Math.max(0, Number(e.target.value) || 0),
-                        }))
-                      }
-                      className={`w-full px-3 py-2 border rounded-xl text-xs font-mono focus:outline-none focus:border-amber-500 ${
-                        isDark ? 'bg-neutral-800 border-neutral-700 text-neutral-100' : 'bg-neutral-50 border-neutral-300 text-neutral-900'
-                      }`}
-                    />
-                  </div>
-
-                  <div className="space-y-1">
-                    <label className="text-[11px] font-semibold text-neutral-400 block">
-                      Maksimal Kirim Email / Hari:
-                    </label>
-                    <input
-                      type="number"
-                      min={1}
-                      max={100000}
-                      value={usageLimitsDraft.dailyEmailLimit}
-                      onChange={(e) =>
-                        setUsageLimitsDraft((prev) => ({
-                          ...prev,
-                          dailyEmailLimit: Math.max(1, Number(e.target.value) || 1),
-                        }))
-                      }
-                      className={`w-full px-3 py-2 border rounded-xl text-xs font-mono focus:outline-none focus:border-amber-500 ${
-                        isDark ? 'bg-neutral-800 border-neutral-700 text-neutral-100' : 'bg-neutral-50 border-neutral-300 text-neutral-900'
-                      }`}
-                    />
-                  </div>
-
-                  <div className="space-y-1">
-                    <label className="text-[11px] font-semibold text-neutral-400 block">
-                      Maksimal Kirim WhatsApp / Hari:
-                    </label>
-                    <input
-                      type="number"
-                      min={1}
-                      max={100000}
-                      value={usageLimitsDraft.dailyWhatsappLimit}
-                      onChange={(e) =>
-                        setUsageLimitsDraft((prev) => ({
-                          ...prev,
-                          dailyWhatsappLimit: Math.max(1, Number(e.target.value) || 1),
-                        }))
-                      }
-                      className={`w-full px-3 py-2 border rounded-xl text-xs font-mono focus:outline-none focus:border-amber-500 ${
-                        isDark ? 'bg-neutral-800 border-neutral-700 text-neutral-100' : 'bg-neutral-50 border-neutral-300 text-neutral-900'
-                      }`}
-                    />
-                  </div>
-
-                  <div className="space-y-1">
-                    <label className="text-[11px] font-semibold text-neutral-400 block">
-                      Estimasi Tarif per Pesan WA Utility (Rp):
-                    </label>
-                    <input
-                      type="number"
-                      min={0}
-                      step={50}
-                      value={usageLimitsDraft.waCostPerMessageIdr}
-                      onChange={(e) =>
-                        setUsageLimitsDraft((prev) => ({
-                          ...prev,
-                          waCostPerMessageIdr: Math.max(0, Number(e.target.value) || 0),
-                        }))
-                      }
-                      className={`w-full px-3 py-2 border rounded-xl text-xs font-mono focus:outline-none focus:border-amber-500 ${
-                        isDark ? 'bg-neutral-800 border-neutral-700 text-neutral-100' : 'bg-neutral-50 border-neutral-300 text-neutral-900'
-                      }`}
-                    />
-                  </div>
-
-                  <div className="space-y-1">
-                    <label className="text-[11px] font-semibold text-neutral-400 block">
-                      Ambang Peringatan Firestore Write / Hari:
-                    </label>
-                    <input
-                      type="number"
-                      min={100}
-                      step={1000}
-                      value={usageLimitsDraft.dailyFirestoreWriteAlert}
-                      onChange={(e) =>
-                        setUsageLimitsDraft((prev) => ({
-                          ...prev,
-                          dailyFirestoreWriteAlert: Math.max(100, Number(e.target.value) || 100),
-                        }))
-                      }
-                      className={`w-full px-3 py-2 border rounded-xl text-xs font-mono focus:outline-none focus:border-amber-500 ${
-                        isDark ? 'bg-neutral-800 border-neutral-700 text-neutral-100' : 'bg-neutral-50 border-neutral-300 text-neutral-900'
-                      }`}
-                    />
-                  </div>
-                </div>
-
-                <div className="space-y-1">
-                  <label className="text-[11px] font-semibold text-neutral-400 block">
-                    Email Pemilik / Penanggung Jawab Tagihan (Billing Owner):
-                  </label>
-                  <input
-                    type="email"
-                    value={usageLimitsDraft.billingOwnerEmail}
-                    onChange={(e) =>
-                      setUsageLimitsDraft((prev) => ({
-                        ...prev,
-                        billingOwnerEmail: e.target.value,
-                      }))
-                    }
-                    placeholder="owner@legendresto.com"
-                    className={`w-full px-3 py-2 border rounded-xl text-xs font-mono focus:outline-none focus:border-amber-500 ${
-                      isDark ? 'bg-neutral-800 border-neutral-700 text-neutral-100' : 'bg-neutral-50 border-neutral-300 text-neutral-900'
-                    }`}
-                  />
-                </div>
-
-                {/* Hard Auto-Stop Enforcement Toggles */}
-                <div className={`p-3.5 rounded-2xl border space-y-2.5 ${isDark ? 'bg-neutral-950/60 border-neutral-800' : 'bg-neutral-50 border-neutral-200'}`}>
-                  <label className="flex items-start gap-2.5 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={usageLimitsDraft.stopEmailOnLimit}
-                      onChange={(e) =>
-                        setUsageLimitsDraft((prev) => ({ ...prev, stopEmailOnLimit: e.target.checked }))
-                      }
-                      className="mt-0.5 w-4 h-4 accent-amber-500 rounded cursor-pointer"
-                    />
-                    <div className="text-xs">
-                      <span className={`font-bold block ${isDark ? 'text-neutral-200' : 'text-neutral-800'}`}>
-                        Otomatis STOP kirim Email Struk jika menembus batas harian
-                      </span>
-                      <span className="text-[11px] text-neutral-500">
-                        Mencegah akun Gmail/Apps Script terblokir saat libur ramai (kasir tetap bisa cetak struk &amp; kirim WA PDF).
-                      </span>
-                    </div>
-                  </label>
-
-                  <label className="flex items-start gap-2.5 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={usageLimitsDraft.stopWhatsappOnLimit}
-                      onChange={(e) =>
-                        setUsageLimitsDraft((prev) => ({ ...prev, stopWhatsappOnLimit: e.target.checked }))
-                      }
-                      className="mt-0.5 w-4 h-4 accent-emerald-500 rounded cursor-pointer"
-                    />
-                    <div className="text-xs">
-                      <span className={`font-bold block ${isDark ? 'text-neutral-200' : 'text-neutral-800'}`}>
-                        Otomatis STOP kirim WA Cloud API otomatis jika tembus batas harian
-                      </span>
-                      <span className="text-[11px] text-neutral-500">
-                        Menahan pengeluaran saldo Meta WA; kasir tetap bisa klik tombol "Unduh PDF" &amp; kirim manual gratis via WA Web/HP.
-                      </span>
-                    </div>
-                  </label>
-                </div>
-
-                <button
-                  type="button"
-                  disabled={isSavingUsageLimits}
-                  onClick={async () => {
-                    setIsSavingUsageLimits(true);
-                    try {
-                      const saved = await saveUsageLimitsToCloud(usageLimitsDraft);
-                      setUsageLimits(saved);
-                      setUsageLimitsDraft(saved);
-                      setUsageLimitsSavedFeedback(true);
-                      showNotification('Batas maksimal kuota & profil billing berhasil disinkronkan ke seluruh kasir!');
-                      setTimeout(() => setUsageLimitsSavedFeedback(false), 3000);
-                    } finally {
-                      setIsSavingUsageLimits(false);
-                    }
-                  }}
-                  className="w-full py-2.5 bg-amber-500 hover:bg-amber-400 text-neutral-950 font-black text-xs rounded-xl transition-colors cursor-pointer flex items-center justify-center gap-2 disabled:opacity-60"
-                >
-                  {isSavingUsageLimits ? (
-                    <>
-                      <Loader2 className="w-4 h-4 animate-spin" />
-                      <span>Menyimpan Pengaturan Kuota...</span>
-                    </>
-                  ) : (
-                    <>
-                      <CheckCircle2 className="w-4 h-4" />
-                      <span>Simpan &amp; Terapkan Batas ke Semua Kasir</span>
-                    </>
-                  )}
-                </button>
-              </div>
-
-              {/* Right: Official Billing Console Integration Shortcuts (5 cols) */}
-              <div
-                className={`lg:col-span-5 border rounded-3xl p-5 space-y-4 ${
-                  isDark ? 'bg-neutral-900 border-neutral-800' : 'bg-white border-neutral-200'
-                }`}
-              >
-                <div className="flex items-center gap-2.5 pb-3 border-b border-neutral-800">
-                  <CreditCard className="w-4 h-4 text-emerald-500" />
-                  <h4 className={`text-xs sm:text-sm font-black uppercase tracking-wider ${isDark ? 'text-emerald-400' : 'text-emerald-800'}`}>
-                    Integrasi Pembayaran &amp; Limit Resmi
-                  </h4>
-                </div>
-
-                <div
-                  className={`p-3 rounded-2xl border text-[11px] space-y-1.5 ${
-                    isDark ? 'bg-sky-500/10 border-sky-500/30 text-sky-200' : 'bg-sky-50 border-sky-200 text-sky-900'
-                  }`}
-                >
-                  <div className="font-bold flex items-center gap-1.5">
-                    <Info className="w-3.5 h-3.5 shrink-0 text-sky-400" />
-                    <span>Project Firebase Terdeteksi:</span>
-                  </div>
-                  <div className="font-mono text-[10px] space-y-0.5 pl-5">
-                    <div>
-                      Live Resto: <strong>{primaryFirebaseProjectId}</strong>
-                    </div>
-                    {activeSandboxProjectId !== primaryFirebaseProjectId && (
-                      <div>
-                        Preview Aktif: <strong>{activeSandboxProjectId}</strong>
-                      </div>
-                    )}
-                  </div>
-                </div>
-
-                <p className={`text-[11px] leading-relaxed ${isDark ? 'text-neutral-400' : 'text-neutral-600'}`}>
-                  Demi keamanan kartu kredit &amp; rekening owner, pengisian metode bayar dan penguncian budget tagihan resmi dikelola di portal terenkripsi Google Cloud &amp; Meta Business:
-                </p>
-
-                <div className="space-y-2.5">
-                  {[
-                    {
-                      title: 'Atur Metode Bayar Google Cloud (Kartu/Debit)',
-                      desc: 'Tambahkan kartu debit/kredit Visa/Mastercard untuk aktifkan Blaze (tetap Rp0 selama di bawah kuota gratis).',
-                      href: `https://console.cloud.google.com/billing?project=${activeSandboxProjectId}`,
-                      icon: Wallet,
-                      accent: 'amber',
-                    },
-                    {
-                      title: 'Pasang Budget & Notifikasi Alert Tagihan (50%/90%/100%)',
-                      desc: `Set batas pengingat otomatis ke email (${usageLimitsDraft.billingOwnerEmail || 'Owner'}) jika biaya Blaze mendekati limit.`,
-                      href: `https://console.cloud.google.com/billing/budgets?project=${activeSandboxProjectId}`,
-                      icon: Bell,
-                      accent: 'purple',
-                    },
-                    {
-                      title: 'Pantau Grafik Usage Firestore & Upgrade Paket',
-                      desc: 'Cek angka real reads/writes/storage harian langsung di konsol resmi Firebase.',
-                      href: `https://console.firebase.google.com/project/${activeSandboxProjectId}/usage`,
-                      icon: Database,
-                      accent: 'sky',
-                    },
-                    {
-                      title: 'Kelola Saldo & Limit Pembayaran WhatsApp Meta',
-                      desc: 'Isi saldo / kartu untuk pesan struk WA Utility & pantau pengeluaran Meta Business.',
-                      href: 'https://business.facebook.com/billing_hub/payment_settings',
-                      icon: Phone,
-                      accent: 'emerald',
-                    },
-                  ].map((link) => {
-                    const IconComp = link.icon;
-                    return (
-                      <a
-                        key={link.title}
-                        href={link.href}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className={`block p-3 rounded-2xl border transition-all group ${
-                          isDark
-                            ? 'bg-neutral-800/60 hover:bg-neutral-800 border-neutral-700 hover:border-amber-500/40'
-                            : 'bg-neutral-50 hover:bg-amber-50/60 border-neutral-200 hover:border-amber-400'
-                        }`}
-                      >
-                        <div className="flex items-start justify-between gap-2">
-                          <div className="flex items-start gap-2.5">
-                            <div
-                              className={`w-8 h-8 rounded-xl flex items-center justify-center shrink-0 mt-0.5 ${
-                                isDark ? 'bg-neutral-900 text-amber-400' : 'bg-white text-amber-700 border border-neutral-200'
-                              }`}
-                            >
-                              <IconComp className="w-4 h-4" />
-                            </div>
-                            <div className="space-y-0.5">
-                              <div className={`text-xs font-bold group-hover:text-amber-400 transition-colors ${isDark ? 'text-neutral-100' : 'text-neutral-900'}`}>
-                                {link.title}
-                              </div>
-                              <p className="text-[10px] text-neutral-500 leading-snug">
-                                {link.desc}
-                              </p>
-                            </div>
-                          </div>
-                          <ExternalLink className="w-3.5 h-3.5 text-neutral-500 group-hover:text-amber-400 shrink-0 mt-1" />
-                        </div>
-                      </a>
-                    );
-                  })}
-                </div>
-
-                {activeSandboxProjectId !== primaryFirebaseProjectId && (
-                  <a
-                    href={`https://console.firebase.google.com/project/${primaryFirebaseProjectId}/usage`}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className={`flex items-center justify-between p-2.5 rounded-xl border text-[11px] font-bold transition-colors ${
-                      isDark
-                        ? 'bg-neutral-800/40 hover:bg-neutral-800 border-neutral-700 text-amber-300'
-                        : 'bg-amber-50 hover:bg-amber-100 border-amber-300 text-amber-900'
-                    }`}
-                  >
-                    <span>Buka Console Live Domain ({primaryFirebaseProjectId})</span>
-                    <ExternalLink className="w-3.5 h-3.5" />
-                  </a>
-                )}
-              </div>
-            </div>
-          </div>
-        )}
-
-        {/* TAB 6: PENGATURAN KREDENSIAL, QRIS RESTO & INTEGRASI */}
+        {/* TAB 5: PENGATURAN KREDENSIAL, QRIS RESTO & INTEGRASI */}
         {activeTab === 'pengaturan' && (
           <div className="max-w-3xl mx-auto space-y-4">
             <div
@@ -3405,17 +2538,17 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
                       <div className={`font-bold text-xs uppercase tracking-wider truncate ${
                         isDark ? 'text-neutral-100' : 'text-neutral-900'
                       }`}>
-                        Struk Email Gratis (Google Apps Script)
+                        Struk Email (SMTP Domain / Brevo VPS)
                       </div>
                       <p className={`text-[11px] truncate ${isDark ? 'text-neutral-400' : 'text-neutral-600'}`}>
-                        Kirim e-receipt otomatis ke inbox Gmail tamu
+                        Kirim e-receipt otomatis via endpoint SMTP/Brevo VPS (atau cadangan Apps Script)
                       </p>
                     </div>
                   </div>
                   <div className="flex items-center gap-2 shrink-0">
                     <span
                       className={`text-[10px] font-bold px-2.5 py-0.5 rounded-full border ${
-                        isValidAppsScriptUrl(receiptScriptUrl)
+                        isValidEmailEndpointUrl(receiptScriptUrl)
                           ? isDark
                             ? 'text-emerald-400 bg-emerald-500/20 border-emerald-500/30'
                             : 'text-emerald-800 bg-emerald-100 border-emerald-300'
@@ -3424,7 +2557,11 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
                           : 'text-amber-900 bg-amber-100 border-amber-300'
                       }`}
                     >
-                      {isValidAppsScriptUrl(receiptScriptUrl) ? 'Terhubung' : 'Belum Diatur'}
+                      {isCustomSmtpEndpoint(receiptScriptUrl)
+                        ? 'SMTP / Brevo VPS'
+                        : isValidEmailEndpointUrl(receiptScriptUrl)
+                        ? 'Apps Script Aktif'
+                        : 'Belum Diatur'}
                     </span>
                     <ChevronDown
                       className={`w-4 h-4 transition-transform duration-200 ${
@@ -3446,12 +2583,12 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
                       <div className={`px-4 pb-4 pt-3 border-t space-y-3 ${isDark ? 'border-neutral-700/60' : 'border-neutral-200'}`}>
 
                 <p className={`text-xs leading-relaxed ${isDark ? 'text-neutral-400' : 'text-neutral-600'}`}>
-                  Kirim struk pembayaran resmi langsung ke inbox email pelanggan gratis hingga 100 email/hari memakai akun Gmail Anda lewat Google Apps Script (tanpa server berbayar).
+                  Hubungkan ke endpoint <strong>SMTP Domain Sendiri</strong> atau <strong>Brevo</strong> (gratis 300 email/hari) yang berjalan di backend VPS Anda agar kredensial SMTP aman di server. URL Google Apps Script (<code>/exec</code>) juga tetap didukung sebagai cadangan.
                 </p>
 
                 <div className="space-y-2">
                   <label className={`text-[11px] font-semibold block ${isDark ? 'text-neutral-400' : 'text-neutral-700'}`}>
-                    URL Web App Google Apps Script (/exec):
+                    URL Endpoint Email (SMTP/Brevo VPS atau Apps Script):
                   </label>
                   <div className="flex flex-col sm:flex-row gap-2">
                     <input
@@ -3461,7 +2598,7 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
                         setReceiptScriptUrl(e.target.value);
                         setReceiptScriptSaved(false);
                       }}
-                      placeholder="https://script.google.com/macros/s/.../exec"
+                      placeholder="https://api.domainanda.com/email/send-receipt"
                       className={`flex-1 px-3 py-2 border rounded-xl text-xs font-mono focus:outline-none focus:border-amber-500 ${
                         isDark
                           ? 'bg-neutral-900 border-neutral-700 text-neutral-100 placeholder:text-neutral-600'
@@ -3472,10 +2609,10 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
                       type="button"
                       onClick={() => {
                         const clean = receiptScriptUrl.trim();
-                        if (clean && !isValidAppsScriptUrl(clean)) {
+                        if (clean && !isValidEmailEndpointUrl(clean)) {
                           setTestReceiptFeedback({
                             type: 'error',
-                            text: 'Format URL harus diakhiri /exec dari Google Apps Script Web App.',
+                            text: 'Format URL harus berupa endpoint HTTPS valid (mis. https://api.domainanda.com/email/send-receipt) atau Google Apps Script (/exec).',
                           });
                           return;
                         }
@@ -3485,14 +2622,14 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
                         setTestReceiptFeedback(null);
                         showNotification(
                           clean
-                            ? 'URL Google Apps Script E-Receipt berhasil disimpan & disinkronkan!'
-                            : 'URL Google Apps Script dikosongkan.'
+                            ? 'Endpoint Email E-Receipt berhasil disimpan & disinkronkan!'
+                            : 'Endpoint Email E-Receipt dikosongkan (kembali ke bawaan).'
                         );
                         setTimeout(() => setReceiptScriptSaved(false), 3000);
                       }}
                       className="px-4 py-2 bg-amber-500 hover:bg-amber-400 text-neutral-950 font-bold text-xs rounded-xl transition-colors cursor-pointer shrink-0"
                     >
-                      {receiptScriptSaved ? 'Tersimpan' : 'Simpan URL'}
+                      {receiptScriptSaved ? 'Tersimpan ✓' : 'Simpan URL'}
                     </button>
                   </div>
                 </div>
@@ -3591,7 +2728,7 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
                   )}
                 </div>
 
-                {/* Toggle Guide & Copy Code.gs */}
+                {/* Toggle Guide: SMTP / Brevo VPS or Google Apps Script */}
                 <div className="pt-1">
                   <button
                     type="button"
@@ -3603,8 +2740,8 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
                     <Info className="w-3.5 h-3.5" />
                     <span>
                       {showScriptGuide
-                        ? 'Sembunyikan Panduan & Kode Google Apps Script'
-                        : 'Lihat Panduan & Salin Kode Google Apps Script'}
+                        ? 'Sembunyikan Panduan & Kode Server Email (SMTP / Brevo)'
+                        : 'Lihat Panduan & Salin Kode Server SMTP / Brevo (VPS)'}
                     </span>
                   </button>
 
@@ -3616,35 +2753,84 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
                           : 'bg-white border-neutral-300 text-neutral-700'
                       }`}
                     >
-                      <ol className="list-decimal list-inside space-y-1 leading-relaxed">
-                        <li>
-                          Buka <strong>script.google.com</strong> (login dengan akun Gmail resto) lalu klik <strong>New project</strong>.
-                        </li>
-                        <li>
-                          Di editor <code>Kode.gs</code>, tekan <strong>Ctrl + A</strong> lalu <strong>Backspace/Delete</strong> agar seluruh kode bawaan (termasuk tanda <code>{'}'}</code> terakhir dari <code>myFunction</code>) terhapus bersih, lalu tempel kode di bawah dan tekan <strong>Save</strong>.
-                        </li>
-                        <li>
-                          Klik <strong>Deploy</strong> &gt; <strong>New deployment</strong> &gt; pilih tipe <strong>Web app</strong> &gt; <strong>Execute as: Me</strong> &gt; <strong>Who has access: Anyone</strong> &gt; klik <strong>Deploy</strong> dan izinkan akses Gmail.
-                        </li>
-                        <li>
-                          Salin <strong>Web app URL</strong> (berakhiran <code>/exec</code>), tempel ke kolom di atas (atau ke env <code>VITE_RECEIPT_SCRIPT_URL</code> agar aktif otomatis di semua HP pelanggan).
-                        </li>
-                      </ol>
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => setEmailGuideTab('smtp')}
+                          className={`px-2.5 py-1 rounded-lg text-[10px] font-bold border cursor-pointer transition-colors ${
+                            emailGuideTab === 'smtp'
+                              ? 'bg-amber-500 text-neutral-950 border-amber-400'
+                              : isDark
+                              ? 'bg-neutral-900 text-neutral-400 border-neutral-800 hover:text-neutral-200'
+                              : 'bg-neutral-100 text-neutral-600 border-neutral-300'
+                          }`}
+                        >
+                          SMTP Domain / Brevo (VPS)
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setEmailGuideTab('apps_script')}
+                          className={`px-2.5 py-1 rounded-lg text-[10px] font-bold border cursor-pointer transition-colors ${
+                            emailGuideTab === 'apps_script'
+                              ? 'bg-amber-500 text-neutral-950 border-amber-400'
+                              : isDark
+                              ? 'bg-neutral-900 text-neutral-400 border-neutral-800 hover:text-neutral-200'
+                              : 'bg-neutral-100 text-neutral-600 border-neutral-300'
+                          }`}
+                        >
+                          Cadangan: Apps Script (Gmail)
+                        </button>
+                      </div>
+
+                      {emailGuideTab === 'smtp' ? (
+                        <ol className="list-decimal list-inside space-y-1 leading-relaxed">
+                          <li>
+                            Siapkan kredensial <strong>SMTP domain sendiri</strong> atau akun <strong>Brevo</strong> gratis (<code>smtp-relay.brevo.com</code>, port <code>587</code>, kuota 300 email/hari gratis).
+                          </li>
+                          <li>
+                            Jalankan endpoint Node.js di bawah pada <strong>VPS Anda</strong> dan simpan <code>SMTP_HOST</code>, <code>SMTP_USER</code>, <code>SMTP_PASS</code> di file <code>.env</code> server (jangan disimpan di frontend).
+                          </li>
+                          <li>
+                            Pasang HTTPS (Cloudflare / Let&apos;s Encrypt) untuk subdomain API, lalu tempel URL <code>https://api.domainanda.com/email/send-receipt</code> pada kolom di atas dan klik <strong>Simpan URL</strong>.
+                          </li>
+                        </ol>
+                      ) : (
+                        <ol className="list-decimal list-inside space-y-1 leading-relaxed">
+                          <li>
+                            Buka <strong>script.google.com</strong> (login dengan akun Gmail resto) lalu klik <strong>New project</strong>.
+                          </li>
+                          <li>
+                            Tempel kode <code>Kode.gs</code> di bawah dan tekan <strong>Save</strong>.
+                          </li>
+                          <li>
+                            Klik <strong>Deploy</strong> &gt; <strong>New deployment</strong> &gt; <strong>Web app</strong> &gt; <strong>Execute as: Me</strong> &gt; <strong>Who has access: Anyone</strong>.
+                          </li>
+                          <li>
+                            Salin <strong>Web app URL</strong> (<code>/exec</code>) dan tempel ke kolom di atas (limit Gmail gratis 100 email/hari).
+                          </li>
+                        </ol>
+                      )}
 
                       <div className="flex items-center justify-between pt-1">
-                        <span className="font-mono text-[10px] text-neutral-500">Kode.gs</span>
+                        <span className="font-mono text-[10px] text-neutral-500">
+                          {emailGuideTab === 'smtp' ? 'mailer-server.js (Node.js)' : 'Kode.gs'}
+                        </span>
                         <button
                           type="button"
                           onClick={async () => {
+                            const snippet =
+                              emailGuideTab === 'smtp'
+                                ? VPS_SMTP_BREVO_HANDLER_CODE
+                                : GOOGLE_APPS_SCRIPT_CODE;
                             try {
                               if (navigator.clipboard?.writeText) {
-                                await navigator.clipboard.writeText(GOOGLE_APPS_SCRIPT_CODE);
+                                await navigator.clipboard.writeText(snippet);
                               } else {
                                 throw new Error('Clipboard API unavailable');
                               }
                             } catch {
                               const textarea = document.createElement('textarea');
-                              textarea.value = GOOGLE_APPS_SCRIPT_CODE;
+                              textarea.value = snippet;
                               textarea.style.position = 'fixed';
                               textarea.style.opacity = '0';
                               document.body.appendChild(textarea);
@@ -3666,7 +2852,7 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
                           ) : (
                             <Copy className="w-3 h-3" />
                           )}
-                          <span>{copiedScriptCode ? 'Kode Tersalin!' : 'Salin Kode Script'}</span>
+                          <span>{copiedScriptCode ? 'Kode Tersalin!' : 'Salin Kode'}</span>
                         </button>
                       </div>
 
@@ -3675,7 +2861,7 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
                           ? 'bg-neutral-900 border-neutral-800 text-amber-200/90'
                           : 'bg-neutral-100 border-neutral-300 text-neutral-800'
                       }`}>
-                        {GOOGLE_APPS_SCRIPT_CODE}
+                        {emailGuideTab === 'smtp' ? VPS_SMTP_BREVO_HANDLER_CODE : GOOGLE_APPS_SCRIPT_CODE}
                       </pre>
                     </div>
                   )}
@@ -3686,460 +2872,7 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
                 </AnimatePresence>
               </div>
 
-              {/* 3. Meta WhatsApp Business Cloud API Integration Card (Collapsible) */}
-              <div
-                className={`border rounded-2xl overflow-hidden transition-colors ${
-                  isDark ? 'bg-neutral-800/60 border-emerald-500/30' : 'bg-neutral-50 border-emerald-300'
-                }`}
-              >
-                <button
-                  type="button"
-                  onClick={() => toggleSettingsSection('whatsapp')}
-                  aria-expanded={expandedSettingsSections.whatsapp}
-                  className="w-full p-4 flex items-center justify-between gap-3 text-left cursor-pointer hover:bg-emerald-500/5 transition-colors"
-                >
-                  <div className="flex items-center gap-3 min-w-0">
-                    <div className={`w-9 h-9 rounded-xl border flex items-center justify-center shrink-0 ${
-                      isDark ? 'bg-emerald-500/15 border-emerald-500/30 text-emerald-400' : 'bg-emerald-100 border-emerald-300 text-emerald-800'
-                    }`}>
-                      <Phone className="w-4 h-4" />
-                    </div>
-                    <div className="min-w-0">
-                      <div className={`font-bold text-xs uppercase tracking-wider truncate ${
-                        isDark ? 'text-emerald-400' : 'text-emerald-800'
-                      }`}>
-                        Struk WhatsApp Resmi (Meta Cloud API)
-                      </div>
-                      <p className={`text-[11px] truncate ${isDark ? 'text-neutral-400' : 'text-neutral-600'}`}>
-                        Kirim nota otomatis ke WhatsApp tamu saat kasir verifikasi lunas
-                      </p>
-                    </div>
-                  </div>
-                  <div className="flex items-center gap-2 shrink-0">
-                    <span
-                      className={`text-[10px] font-bold px-2.5 py-0.5 rounded-full border ${
-                        isWhatsappCloudConfigured(waConfig)
-                          ? isDark
-                            ? 'text-emerald-400 bg-emerald-500/20 border-emerald-500/30'
-                            : 'text-emerald-800 bg-emerald-100 border-emerald-300'
-                          : isDark
-                          ? 'text-amber-400 bg-amber-500/15 border-amber-500/30'
-                          : 'text-amber-900 bg-amber-100 border-amber-300'
-                      }`}
-                    >
-                      {isWhatsappCloudConfigured(waConfig) ? 'Terhubung' : 'Belum Diatur'}
-                    </span>
-                    <ChevronDown
-                      className={`w-4 h-4 transition-transform duration-200 ${
-                        expandedSettingsSections.whatsapp ? 'rotate-180 text-emerald-500' : 'text-neutral-400'
-                      }`}
-                    />
-                  </div>
-                </button>
-
-                <AnimatePresence initial={false}>
-                  {expandedSettingsSections.whatsapp && (
-                    <motion.div
-                      initial={{ height: 0, opacity: 0 }}
-                      animate={{ height: 'auto', opacity: 1 }}
-                      exit={{ height: 0, opacity: 0 }}
-                      transition={{ duration: 0.2 }}
-                      className="overflow-hidden"
-                    >
-                      <div className={`px-4 pb-4 pt-3 border-t space-y-3 ${isDark ? 'border-neutral-700/60' : 'border-emerald-200'}`}>
-
-                <p className={`text-xs leading-relaxed ${isDark ? 'text-neutral-400' : 'text-neutral-600'}`}>
-                  Kirim struk pembayaran resmi secara otomatis dari sisi kasir ke nomor WhatsApp pelanggan begitu pesanan dikonfirmasi <strong>LUNAS</strong>, menggunakan jalur resmi <strong>Meta WhatsApp Business Cloud API</strong> (Utility Template, anti-blokir).
-                </p>
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  <div className="space-y-1">
-                    <label className={`text-[11px] font-semibold block ${isDark ? 'text-neutral-400' : 'text-neutral-700'}`}>
-                      Phone Number ID (dari Meta Developers):
-                    </label>
-                    <input
-                      type="text"
-                      value={waConfig.phoneNumberId}
-                      onChange={(e) => {
-                        setWaConfig((prev) => ({ ...prev, phoneNumberId: e.target.value }));
-                        setWaSavedFeedback(false);
-                      }}
-                      placeholder="Contoh: 123456789012345"
-                      className={`w-full px-3 py-2 border rounded-xl text-xs font-mono focus:outline-none focus:border-emerald-500 ${
-                        isDark
-                          ? 'bg-neutral-900 border-neutral-700 text-neutral-100 placeholder:text-neutral-600'
-                          : 'bg-white border-neutral-300 text-neutral-900'
-                      }`}
-                    />
-                  </div>
-
-                  <div className="space-y-1">
-                    <label className={`text-[11px] font-semibold block ${isDark ? 'text-neutral-400' : 'text-neutral-700'}`}>
-                      Access Token Meta (System User Permanent):
-                    </label>
-                    <div className="relative flex items-center">
-                      <input
-                        type={showWaToken ? 'text' : 'password'}
-                        value={waConfig.accessToken}
-                        onChange={(e) => {
-                          setWaConfig((prev) => ({ ...prev, accessToken: e.target.value }));
-                          setWaSavedFeedback(false);
-                        }}
-                        placeholder="EAAG..."
-                        className={`w-full pl-3 pr-9 py-2 border rounded-xl text-xs font-mono focus:outline-none focus:border-emerald-500 ${
-                          isDark
-                            ? 'bg-neutral-900 border-neutral-700 text-neutral-100 placeholder:text-neutral-600'
-                            : 'bg-white border-neutral-300 text-neutral-900'
-                        }`}
-                      />
-                      <button
-                        type="button"
-                        onClick={() => setShowWaToken((prev) => !prev)}
-                        className="absolute right-2.5 text-neutral-500 hover:text-neutral-300 cursor-pointer"
-                        title={showWaToken ? 'Sembunyikan Token' : 'Tampilkan Token'}
-                      >
-                        {showWaToken ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
-                      </button>
-                    </div>
-                  </div>
-
-                  <div className="space-y-1">
-                    <label className={`text-[11px] font-semibold block ${isDark ? 'text-neutral-400' : 'text-neutral-700'}`}>
-                      Nama Template Utility (Disetujui Meta):
-                    </label>
-                    <input
-                      type="text"
-                      value={waConfig.templateName}
-                      onChange={(e) => {
-                        setWaConfig((prev) => ({ ...prev, templateName: e.target.value }));
-                        setWaSavedFeedback(false);
-                      }}
-                      placeholder="struk_pembayaran"
-                      className={`w-full px-3 py-2 border rounded-xl text-xs font-mono focus:outline-none focus:border-emerald-500 ${
-                        isDark
-                          ? 'bg-neutral-900 border-neutral-700 text-neutral-100 placeholder:text-neutral-600'
-                          : 'bg-white border-neutral-300 text-neutral-900'
-                      }`}
-                    />
-                  </div>
-
-                  <div className="space-y-1">
-                    <label className={`text-[11px] font-semibold block ${isDark ? 'text-neutral-400' : 'text-neutral-700'}`}>
-                      Kode Bahasa Template:
-                    </label>
-                    <input
-                      type="text"
-                      value={waConfig.languageCode}
-                      onChange={(e) => {
-                        setWaConfig((prev) => ({ ...prev, languageCode: e.target.value }));
-                        setWaSavedFeedback(false);
-                      }}
-                      placeholder="id"
-                      className={`w-full px-3 py-2 border rounded-xl text-xs font-mono focus:outline-none focus:border-emerald-500 ${
-                        isDark
-                          ? 'bg-neutral-900 border-neutral-700 text-neutral-100 placeholder:text-neutral-600'
-                          : 'bg-white border-neutral-300 text-neutral-900'
-                      }`}
-                    />
-                  </div>
-                </div>
-
-                {/* Toggle Kirim Struk WhatsApp sebagai File PDF */}
-                <div
-                  className={`p-3 rounded-xl border flex items-start justify-between gap-3 ${
-                    isDark ? 'bg-neutral-900/70 border-emerald-500/25' : 'bg-emerald-50/70 border-emerald-200'
-                  }`}
-                >
-                  <div className="space-y-0.5 text-xs">
-                    <div className={`font-bold flex items-center gap-1.5 ${isDark ? 'text-emerald-300' : 'text-emerald-900'}`}>
-                      <FileText className="w-3.5 h-3.5 text-emerald-500" />
-                      <span>Kirim Struk sebagai Dokumen PDF (bukan hanya teks)</span>
-                    </div>
-                    <p className={`text-[11px] leading-snug ${isDark ? 'text-neutral-400' : 'text-neutral-600'}`}>
-                      Kasir otomatis membuat file PDF nota 80mm dan mengunggahnya ke Meta WhatsApp Media API (butuh template Utility ber-Header: <strong>Document</strong>; otomatis fallback ke teks jika template Meta belum memakai Header Document).
-                    </p>
-                  </div>
-                  <button
-                    type="button"
-                    role="switch"
-                    aria-checked={waConfig.sendPdfAttachment !== false}
-                    onClick={() => {
-                      setWaConfig((prev) => ({
-                        ...prev,
-                        sendPdfAttachment: prev.sendPdfAttachment === false,
-                      }));
-                      setWaSavedFeedback(false);
-                    }}
-                    className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors ${
-                      waConfig.sendPdfAttachment !== false ? 'bg-emerald-500' : isDark ? 'bg-neutral-700' : 'bg-neutral-300'
-                    }`}
-                  >
-                    <span
-                      className={`pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow transition ${
-                        waConfig.sendPdfAttachment !== false ? 'translate-x-5' : 'translate-x-0'
-                      }`}
-                    />
-                  </button>
-                </div>
-
-                <div className="space-y-1">
-                  <label className={`text-[11px] font-semibold block ${isDark ? 'text-neutral-400' : 'text-neutral-700'}`}>
-                    URL Backend / Relay Proxy (Opsional — isi jika ingin token disimpan di server/VPS):
-                  </label>
-                  <div className="flex flex-col sm:flex-row gap-2">
-                    <input
-                      type="url"
-                      value={waConfig.webhookRelayUrl}
-                      onChange={(e) => {
-                        setWaConfig((prev) => ({ ...prev, webhookRelayUrl: e.target.value }));
-                        setWaSavedFeedback(false);
-                      }}
-                      placeholder="https://api.restoanda.com/wa/send-receipt (kosongkan jika pakai direct Meta Graph API)"
-                      className={`flex-1 px-3 py-2 border rounded-xl text-xs font-mono focus:outline-none focus:border-emerald-500 ${
-                        isDark
-                          ? 'bg-neutral-900 border-neutral-700 text-neutral-100 placeholder:text-neutral-600'
-                          : 'bg-white border-neutral-300 text-neutral-900'
-                      }`}
-                    />
-                    <button
-                      type="button"
-                      onClick={() => {
-                        saveWhatsappCloudConfig(waConfig);
-                        void saveIntegrationSettingsToCloud({ waConfig });
-                        setWaSavedFeedback(true);
-                        setTestWaFeedback(null);
-                        showNotification('Pengaturan Meta WhatsApp Cloud API (PDF) berhasil disimpan & disinkronkan ke kasir!');
-                        setTimeout(() => setWaSavedFeedback(false), 3000);
-                      }}
-                      className="px-4 py-2 bg-emerald-500 hover:bg-emerald-400 text-neutral-950 font-bold text-xs rounded-xl transition-colors cursor-pointer shrink-0"
-                    >
-                      {waSavedFeedback ? 'Tersimpan ✓' : 'Simpan Config WA'}
-                    </button>
-                  </div>
-                </div>
-
-                {/* Test Send WhatsApp Box */}
-                <div className={`pt-2 border-t space-y-2 ${isDark ? 'border-neutral-700/40' : 'border-neutral-200'}`}>
-                  <label className={`text-[11px] font-semibold block ${isDark ? 'text-neutral-400' : 'text-neutral-700'}`}>
-                    Uji Kirim Struk WhatsApp Percobaan:
-                  </label>
-                  <div className="flex flex-col sm:flex-row gap-2">
-                    <input
-                      type="tel"
-                      value={testWaNumber}
-                      onChange={(e) => setTestWaNumber(e.target.value)}
-                      placeholder="Masukkan nomor WA tujuan tes (misal: 081234567890)"
-                      className={`flex-1 px-3 py-2 border rounded-xl text-xs font-mono focus:outline-none focus:border-emerald-500 ${
-                        isDark
-                          ? 'bg-neutral-900 border-neutral-700 text-neutral-100 placeholder:text-neutral-600'
-                          : 'bg-white border-neutral-300 text-neutral-900'
-                      }`}
-                    />
-                    <button
-                      type="button"
-                      disabled={isTestingWa}
-                      onClick={async () => {
-                        setIsTestingWa(true);
-                        setTestWaFeedback(null);
-                        const sampleOrder = {
-                          orderNumber: '#LEGEND-TEST',
-                          tableNumber: 'Meja 01',
-                          customerName: 'Tamu Percobaan',
-                          customerWhatsapp: testWaNumber.trim(),
-                          items: [
-                            {
-                              menu: { name: 'Sate Kambing Legend', price: 70000 },
-                              quantity: 1,
-                              selectedOption: 'Sedang',
-                            },
-                            {
-                              menu: { name: 'Es Teh Manis Lounge', price: 15000 },
-                              quantity: 2,
-                            },
-                          ],
-                          total: 100000,
-                          time: '19:30 WIB',
-                          paymentMethod: 'QRIS Online',
-                          notes: 'Tes pengiriman struk via Meta Cloud API',
-                        };
-                        const res = await sendReceiptViaWhatsappCloud(sampleOrder, waConfig);
-                        void recordReceiptUsageEvent(
-                          res.ok ? (res.sentAsPdf ? 'wa_pdf_sent' : 'wa_text_sent') : 'wa_failed'
-                        );
-                        setIsTestingWa(false);
-                        setTestWaFeedback({
-                          type: res.ok ? 'success' : 'error',
-                          text: res.message,
-                        });
-                      }}
-                      className={`px-4 py-2 border font-bold text-xs rounded-xl transition-colors flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-60 shrink-0 ${
-                        isDark
-                          ? 'bg-neutral-900 hover:bg-neutral-700 text-emerald-400 border-emerald-500/40'
-                          : 'bg-emerald-100 hover:bg-emerald-200 text-emerald-900 border-emerald-400'
-                      }`}
-                    >
-                      {isTestingWa ? (
-                        <>
-                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                          <span>Mengirim...</span>
-                        </>
-                      ) : (
-                        <>
-                          <Send className="w-3.5 h-3.5" />
-                          <span>Kirim WA PDF Tes</span>
-                        </>
-                      )}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        downloadReceiptPdf({
-                          orderNumber: '#LEGEND-TEST',
-                          tableNumber: 'Meja 01',
-                          customerName: 'Tamu Percobaan',
-                          items: [
-                            { menu: { name: 'Sate Kambing Legend', price: 70000 }, quantity: 1, selectedOption: 'Sedang' },
-                            { menu: { name: 'Es Teh Manis Lounge', price: 15000 }, quantity: 2 },
-                          ],
-                          total: 100000,
-                          time: '19:30 WIB',
-                          paymentMethod: 'QRIS Online',
-                          notes: 'Contoh Struk PDF WhatsApp Legend Resto',
-                          isPaid: true,
-                          status: 'lunas',
-                        });
-                        showNotification('Contoh Struk PDF (#LEGEND-TEST) berhasil diunduh!');
-                      }}
-                      className={`px-3 py-2 border font-bold text-xs rounded-xl transition-colors flex items-center justify-center gap-1.5 cursor-pointer shrink-0 ${
-                        isDark
-                          ? 'bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 border-amber-500/40'
-                          : 'bg-amber-50 hover:bg-amber-100 text-amber-900 border-amber-300'
-                      }`}
-                      title="Lihat contoh file PDF struk yang dikirim ke WhatsApp tamu"
-                    >
-                      <Download className="w-3.5 h-3.5" />
-                      <span>Contoh PDF</span>
-                    </button>
-                  </div>
-
-                  {testWaFeedback && (
-                    <div
-                      className={`p-2.5 rounded-xl border text-[11px] flex items-start gap-2 ${
-                        testWaFeedback.type === 'success'
-                          ? isDark
-                            ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-400'
-                            : 'bg-emerald-50 border-emerald-300 text-emerald-800'
-                          : isDark
-                          ? 'bg-rose-500/15 border-rose-500/40 text-rose-300'
-                          : 'bg-rose-50 border-rose-300 text-rose-700'
-                      }`}
-                    >
-                      {testWaFeedback.type === 'success' ? (
-                        <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5" />
-                      ) : (
-                        <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
-                      )}
-                      <span>{testWaFeedback.text}</span>
-                    </div>
-                  )}
-                </div>
-
-                {/* Toggle Meta Cloud API Setup Guide & Template */}
-                <div className="pt-1">
-                  <button
-                    type="button"
-                    onClick={() => setShowWaGuide((prev) => !prev)}
-                    className={`text-[11px] font-bold hover:underline flex items-center gap-1 cursor-pointer ${
-                      isDark ? 'text-emerald-400' : 'text-emerald-700'
-                    }`}
-                  >
-                    <Info className="w-3.5 h-3.5" />
-                    <span>
-                      {showWaGuide
-                        ? 'Sembunyikan Panduan Meta Cloud API & Contoh Template'
-                        : 'Lihat Panduan Setup Meta Cloud API & Template Utility'}
-                    </span>
-                  </button>
-
-                  {showWaGuide && (
-                    <div
-                      className={`mt-2.5 p-3.5 rounded-xl border space-y-2.5 text-[11px] ${
-                        isDark
-                          ? 'bg-neutral-950/80 border-neutral-800 text-neutral-300'
-                          : 'bg-white border-neutral-300 text-neutral-700'
-                      }`}
-                    >
-                      <ol className="list-decimal list-inside space-y-1 leading-relaxed">
-                        <li>
-                          Buka <strong>developers.facebook.com</strong> &gt; Create App &gt; pilih tipe <strong>Business</strong> &gt; tambahkan produk <strong>WhatsApp</strong>.
-                        </li>
-                        <li>
-                          Daftarkan nomor HP khusus resto (yang belum terdaftar di WA Biasa/WA Business HP) pada menu <strong>WhatsApp &gt; API Setup</strong>, lalu catat <strong>Phone Number ID</strong>.
-                        </li>
-                        <li>
-                          Di <strong>Meta Business Settings &gt; System Users</strong>, buat System User (Admin), tambahkan aset App WhatsApp, lalu generate <strong>Permanent Access Token</strong> dengan izin <code>whatsapp_business_messaging</code>.
-                        </li>
-                        <li>
-                          Aktifkan metode pembayaran di Meta Business Manager (tarif pesan Utility resmi ±Rp200–Rp350/struk), lalu buat <strong>Message Template</strong> kategori <strong>UTILITY</strong> sesuai format di bawah ini.
-                        </li>
-                      </ol>
-
-                      <div className="flex items-center justify-between pt-1">
-                        <span className="font-mono text-[10px] text-neutral-500">Format Template Utility Meta</span>
-                        <button
-                          type="button"
-                          onClick={async () => {
-                            try {
-                              if (navigator.clipboard?.writeText) {
-                                await navigator.clipboard.writeText(META_WA_UTILITY_TEMPLATE_GUIDE);
-                              } else {
-                                throw new Error('Clipboard API unavailable');
-                              }
-                            } catch {
-                              const textarea = document.createElement('textarea');
-                              textarea.value = META_WA_UTILITY_TEMPLATE_GUIDE;
-                              textarea.style.position = 'fixed';
-                              textarea.style.opacity = '0';
-                              document.body.appendChild(textarea);
-                              textarea.select();
-                              document.execCommand('copy');
-                              document.body.removeChild(textarea);
-                            }
-                            setCopiedWaTemplate(true);
-                            setTimeout(() => setCopiedWaTemplate(false), 2500);
-                          }}
-                          className={`px-2.5 py-1 border rounded-lg text-[10px] font-bold flex items-center gap-1 cursor-pointer ${
-                            isDark
-                              ? 'bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-400 border-emerald-500/30'
-                              : 'bg-emerald-100 hover:bg-emerald-200 text-emerald-900 border-emerald-300'
-                          }`}
-                        >
-                          {copiedWaTemplate ? (
-                            <Check className={`w-3 h-3 ${isDark ? 'text-emerald-400' : 'text-emerald-700'}`} />
-                          ) : (
-                            <Copy className="w-3 h-3" />
-                          )}
-                          <span>{copiedWaTemplate ? 'Template Tersalin!' : 'Salin Format Template'}</span>
-                        </button>
-                      </div>
-
-                      <pre className={`p-2.5 rounded-lg border text-[10px] font-mono overflow-x-auto leading-relaxed ${
-                        isDark
-                          ? 'bg-neutral-900 border-neutral-800 text-emerald-200/90'
-                          : 'bg-neutral-100 border-neutral-300 text-neutral-800'
-                      }`}>
-                        {META_WA_UTILITY_TEMPLATE_GUIDE}
-                      </pre>
-                    </div>
-                  )}
-                </div>
-                      </div>
-                    </motion.div>
-                  )}
-                </AnimatePresence>
-              </div>
-
-              {/* 4. Authorized Staff Accounts Registry (Collapsible) */}
+              {/* 3. Authorized Staff Accounts Registry (Collapsible) */}
               <div
                 className={`border rounded-2xl overflow-hidden transition-colors ${
                   isDark ? 'bg-neutral-800/60 border-amber-500/30' : 'bg-neutral-50 border-amber-300'
@@ -4422,13 +3155,56 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
                           isDark ? 'bg-neutral-900/70 border-neutral-700' : 'bg-white border-neutral-200'
                         }`}
                       >
-                        <div className="min-w-0">
-                          <p className={`font-bold truncate ${isDark ? 'text-neutral-100' : 'text-neutral-900'}`}>
-                            {entry.username ? `@${entry.username}` : entry.email}
-                          </p>
-                          <p className={`text-[10px] ${isDark ? 'text-neutral-400' : 'text-neutral-600'}`}>
-                            {entry.displayName} · {entry.authType === 'password' ? 'Username & Password' : 'Login Google'}
-                          </p>
+                        <div className="min-w-0 space-y-1">
+                          <div className="flex items-center gap-1.5 min-w-0">
+                            <p className={`font-bold truncate ${isDark ? 'text-neutral-100' : 'text-neutral-900'}`}>
+                              {entry.displayName || (entry.username ? `@${entry.username}` : entry.email)}
+                            </p>
+                          </div>
+                          {entry.authType === 'password' ? (
+                            <div className={`text-[10px] space-y-0.5 ${isDark ? 'text-neutral-400' : 'text-neutral-600'}`}>
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <span>Username:</span>
+                                <code className={`font-mono font-bold px-1.5 py-0.5 rounded border ${
+                                  isDark
+                                    ? 'bg-neutral-800 border-neutral-700 text-amber-300'
+                                    : 'bg-neutral-100 border-neutral-300 text-amber-900'
+                                }`}>
+                                  {entry.username || entry.email}
+                                </code>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    const loginVal = entry.username || entry.email;
+                                    navigator.clipboard?.writeText(loginVal);
+                                    showNotification(`Username "${loginVal}" disalin!`);
+                                  }}
+                                  className={`inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded border text-[9px] font-bold cursor-pointer transition-colors ${
+                                    isDark
+                                      ? 'bg-neutral-800 hover:bg-neutral-700 border-neutral-700 text-neutral-300'
+                                      : 'bg-neutral-100 hover:bg-neutral-200 border-neutral-300 text-neutral-700'
+                                  }`}
+                                  title="Salin username login"
+                                >
+                                  <Copy className="w-2.5 h-2.5" />
+                                  <span>Salin</span>
+                                </button>
+                              </div>
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <span>Password:</span>
+                                <span className={`font-mono tracking-widest ${isDark ? 'text-neutral-300' : 'text-neutral-700'}`}>
+                                  ••••••••
+                                </span>
+                                <span className={`text-[9px] italic ${isDark ? 'text-neutral-500' : 'text-neutral-500'}`}>
+                                  (Terenkripsi Firebase Auth — tidak dapat dilihat ulang; hapus &amp; buat baru jika lupa)
+                                </span>
+                              </div>
+                            </div>
+                          ) : (
+                            <p className={`text-[10px] truncate ${isDark ? 'text-neutral-400' : 'text-neutral-600'}`}>
+                              Email: <span className="font-mono font-semibold">{entry.email}</span> · Login Google (tanpa password lokal)
+                            </p>
+                          )}
                         </div>
                         <div className="flex items-center gap-2 shrink-0">
                           <span

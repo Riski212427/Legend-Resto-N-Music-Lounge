@@ -42,16 +42,13 @@ import { RESTO_INFO, isQrisPayment } from '../data/restoInfo';
 import { BrandLogo } from './BrandLogo';
 import { sendReceiptViaAppsScript, saveReceiptScriptUrl } from '../utils/emailReceipt';
 import {
-  sendReceiptViaWhatsappCloud,
   formatWhatsappDisplay,
   buildWhatsappClickToChatUrl,
-  saveWhatsappCloudConfig,
 } from '../utils/whatsappReceipt';
 import { downloadReceiptPdf } from '../utils/receiptPdf';
 import { subscribeIntegrationSettings } from '../utils/storeConfigSync';
 import {
   canSendEmailReceipt,
-  canSendWhatsappReceipt,
   createEmptyMetric,
   getCachedUsageLimits,
   getDailyPeriodKey,
@@ -138,7 +135,6 @@ export const CashierPOS: React.FC<CashierPOSProps> = ({
   const [copiedLink, setCopiedLink] = useState(false);
   const [posToast, setPosToast] = useState<string | null>(null);
   const [sendingReceiptId, setSendingReceiptId] = useState<string | null>(null);
-  const [sendingWhatsappId, setSendingWhatsappId] = useState<string | null>(null);
   const [usageLimits, setUsageLimits] = useState<UsageLimitsConfig>(() => getCachedUsageLimits());
   const [todayUsage, setTodayUsage] = useState<UsageMetricSnapshot>(() =>
     createEmptyMetric(getDailyPeriodKey(), 'daily')
@@ -281,9 +277,6 @@ export const CashierPOS: React.FC<CashierPOSProps> = ({
     const unsubIntegration = subscribeIntegrationSettings((settings) => {
       if (settings.receiptScriptUrl) {
         saveReceiptScriptUrl(settings.receiptScriptUrl);
-      }
-      if (settings.waConfig) {
-        saveWhatsappCloudConfig(settings.waConfig);
       }
     });
 
@@ -433,73 +426,14 @@ export const CashierPOS: React.FC<CashierPOSProps> = ({
     }
   };
 
-  const triggerAutoReceiptWhatsapp = async (
-    order: StoreOrder,
-    reasonPrefix?: string,
-    forceResend = false
-  ): Promise<string | null> => {
-    if (!order.customerWhatsapp) {
-      return null;
-    }
-    if (order.receiptWhatsappSent && !forceResend) {
-      return null;
-    }
-
-    const quotaCheck = canSendWhatsappReceipt(usageLimits, todayUsage);
-    if (!quotaCheck.allowed) {
-      const msg = quotaCheck.reason || 'Batas harian WhatsApp tercapai.';
-      if (forceResend) {
-        showPosToast(`${reasonPrefix ? `${reasonPrefix} ` : ''}${msg}`);
-      }
-      return msg;
-    }
-
-    setSendingWhatsappId(order.id);
-    try {
-      const res = await sendReceiptViaWhatsappCloud(order);
-      if (res.ok) {
-        OrderStore.markWhatsappReceiptSent(order.id);
-        void recordReceiptUsageEvent(res.sentAsPdf ? 'wa_pdf_sent' : 'wa_text_sent');
-        const msg = res.sentAsPdf
-          ? `Struk PDF WA terkirim ke ${formatWhatsappDisplay(order.customerWhatsapp)}`
-          : `Struk WA terkirim ke ${formatWhatsappDisplay(order.customerWhatsapp)}`;
-        if (forceResend) {
-          showPosToast(`${reasonPrefix ? `${reasonPrefix} ` : ''}${msg}.`);
-        }
-        return msg;
-      } else if (res.status === 'not_configured') {
-        if (forceResend) {
-          const msg = 'Meta WA Cloud API belum diatur di Super Admin';
-          showPosToast(`${reasonPrefix ? `${reasonPrefix} ` : ''}${msg}.`);
-          return msg;
-        }
-        return null;
-      } else {
-        void recordReceiptUsageEvent('wa_failed');
-        const msg = `WA Cloud API gagal: ${res.message}`;
-        if (forceResend) {
-          showPosToast(`${reasonPrefix ? `${reasonPrefix} ` : ''}${msg}`);
-        }
-        return msg;
-      }
-    } finally {
-      setSendingWhatsappId((curr) => (curr === order.id ? null : curr));
-    }
-  };
-
   const triggerAllPaidReceipts = async (order: StoreOrder, reasonPrefix: string) => {
-    const [emailStatus, waStatus] = await Promise.all([
+    const emailStatus =
       order.customerEmail && !order.receiptEmailSent
-        ? triggerAutoReceiptEmail(order, undefined, false)
-        : Promise.resolve(null),
-      order.customerWhatsapp && !order.receiptWhatsappSent
-        ? triggerAutoReceiptWhatsapp(order, undefined, false)
-        : Promise.resolve(null),
-    ]);
+        ? await triggerAutoReceiptEmail(order, undefined, false)
+        : null;
 
-    const parts = [emailStatus, waStatus].filter(Boolean);
-    if (parts.length > 0) {
-      showPosToast(`${reasonPrefix} ${parts.join(' · ')}.`);
+    if (emailStatus) {
+      showPosToast(`${reasonPrefix} ${emailStatus}.`);
     } else {
       showPosToast(reasonPrefix);
     }
@@ -1326,29 +1260,8 @@ export const CashierPOS: React.FC<CashierPOSProps> = ({
                                     <Phone className="w-3 h-3 text-emerald-500 shrink-0" />
                                     <span className="truncate">{formatWhatsappDisplay(ord.customerWhatsapp)}</span>
                                   </span>
-                                  {ord.receiptWhatsappSent ? (
-                                    <span className={`text-[9px] font-bold px-1.5 py-0.5 rounded border ${
-                                      isDark
-                                        ? 'bg-emerald-500/15 border-emerald-500/30 text-emerald-300'
-                                        : 'bg-emerald-50 border-emerald-300 text-emerald-800'
-                                    }`}>
-                                      Struk WA Terkirim ✓
-                                    </span>
-                                  ) : ord.isPaid ? (
+                                  {ord.isPaid ? (
                                     <div className="flex flex-wrap items-center gap-1">
-                                      <button
-                                        type="button"
-                                        disabled={sendingWhatsappId === ord.id}
-                                        onClick={() => void triggerAutoReceiptWhatsapp(ord, undefined, true)}
-                                        className={`text-[9px] font-bold px-1.5 py-0.5 rounded border transition-colors cursor-pointer ${
-                                          isDark
-                                            ? 'bg-emerald-500/15 hover:bg-emerald-500/25 border-emerald-500/40 text-emerald-300'
-                                            : 'bg-emerald-50 hover:bg-emerald-100 border-emerald-300 text-emerald-800'
-                                        }`}
-                                        title="Kirim struk PDF resmi via Meta WhatsApp Cloud API"
-                                      >
-                                        {sendingWhatsappId === ord.id ? 'Mengirim WA...' : 'Kirim WA PDF'}
-                                      </button>
                                       <button
                                         type="button"
                                         onClick={() => {
@@ -1366,12 +1279,12 @@ export const CashierPOS: React.FC<CashierPOSProps> = ({
                                           });
                                           showPosToast(`File PDF struk ${ord.orderNumber} berhasil diunduh!`);
                                         }}
-                                        className={`text-[9px] font-semibold px-1.5 py-0.5 rounded border transition-colors flex items-center gap-0.5 cursor-pointer ${
+                                        className={`text-[9px] font-bold px-1.5 py-0.5 rounded border transition-colors flex items-center gap-0.5 cursor-pointer ${
                                           isDark
-                                            ? 'bg-amber-500/15 hover:bg-amber-500/25 border-amber-500/35 text-amber-300'
-                                            : 'bg-amber-50 hover:bg-amber-100 border-amber-300 text-amber-800'
+                                            ? 'bg-emerald-500/15 hover:bg-emerald-500/25 border-emerald-500/40 text-emerald-300'
+                                            : 'bg-emerald-50 hover:bg-emerald-100 border-emerald-300 text-emerald-800'
                                         }`}
-                                        title="Unduh file struk PDF untuk dikirim manual via WhatsApp"
+                                        title="Unduh file struk PDF gratis untuk dikirim via WhatsApp"
                                       >
                                         <Download className="w-2.5 h-2.5" />
                                         <span>Unduh PDF</span>
@@ -1381,14 +1294,15 @@ export const CashierPOS: React.FC<CashierPOSProps> = ({
                                           href={buildWhatsappClickToChatUrl(ord) || '#'}
                                           target="_blank"
                                           rel="noopener noreferrer"
+                                          onClick={() => OrderStore.markWhatsappReceiptSent(ord.id)}
                                           className={`text-[9px] font-semibold px-1.5 py-0.5 rounded border transition-colors ${
                                             isDark
                                               ? 'bg-neutral-800 hover:bg-neutral-700 border-neutral-700 text-neutral-300'
                                               : 'bg-white hover:bg-neutral-100 border-neutral-300 text-neutral-700'
                                           }`}
-                                          title="Buka chat WA manual ke pelanggan jika Cloud API belum diatur"
+                                          title="Buka chat WhatsApp gratis ke pelanggan untuk melampirkan PDF struk"
                                         >
-                                          Buka WA
+                                          {ord.receiptWhatsappSent ? 'Buka WA ✓' : 'Buka WA'}
                                         </a>
                                       )}
                                     </div>
