@@ -1278,9 +1278,9 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
             initial={{ opacity: 0, y: -20 }}
             animate={{ opacity: 1, y: 0 }}
             exit={{ opacity: 0, y: -20 }}
-            className="fixed top-4 left-1/2 -translate-x-1/2 z-50 px-4 py-2.5 bg-gradient-to-r from-amber-500 to-amber-400 text-neutral-950 font-bold text-xs sm:text-sm rounded-2xl shadow-2xl flex items-center gap-2 border border-amber-300"
+            className="fixed top-4 left-1/2 -translate-x-1/2 z-50 px-4 py-2.5 bg-neutral-950 text-amber-400 font-semibold text-xs sm:text-sm rounded-xl shadow-lg flex items-center gap-2 border border-amber-500/40"
           >
-            <CheckCircle2 className="w-4 h-4 stroke-[2.5]" />
+            <CheckCircle2 className="w-4 h-4 stroke-[2]" />
             <span>{toastMsg}</span>
           </motion.div>
         )}
@@ -1324,9 +1324,8 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
               </span>
             </div>
             <div className={`flex items-center gap-2 text-[11px] ${isDark ? 'text-neutral-400' : 'text-neutral-600'}`}>
-              <span className={`font-semibold flex items-center gap-1 ${isDark ? 'text-emerald-400' : 'text-emerald-700'}`}>
-                <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
-                Akses Penuh Owner & Manajer
+              <span className={`font-medium ${isDark ? 'text-emerald-400' : 'text-emerald-700'}`}>
+                Akses Penuh Owner &amp; Manajer
               </span>
               <span className="text-neutral-400">·</span>
               <span className="hidden md:inline">{currentTime}</span>
@@ -1766,9 +1765,9 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
                               initial={{ height: 0 }}
                               animate={{ height: `${heightPercent}%` }}
                               transition={{ duration: 0.45, delay: Math.min(idx * 0.03, 0.3) }}
-                              className={`w-full rounded-t-xl cursor-pointer transition-all ${
+                              className={`w-full rounded-t-md cursor-pointer transition-colors ${
                                 col.revenue > 0
-                                  ? 'bg-gradient-to-t from-amber-600 via-amber-400 to-amber-300 hover:brightness-110 shadow-sm'
+                                  ? 'bg-amber-500 hover:bg-amber-400'
                                   : isDark
                                   ? 'bg-neutral-700/60'
                                   : 'bg-neutral-300/80'
@@ -2062,9 +2061,9 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
                   <button
                     type="button"
                     onClick={handleOpenAddMenuModal}
-                    className="px-4 py-2 bg-gradient-to-r from-amber-500 to-amber-400 hover:from-amber-400 hover:to-amber-300 text-neutral-950 font-black text-xs rounded-xl shadow-md flex items-center gap-1.5 transition-all active:scale-95 cursor-pointer"
+                    className="px-4 py-2 bg-amber-500 hover:bg-amber-400 text-neutral-950 font-semibold text-xs rounded-lg flex items-center gap-1.5 transition-colors duration-150 active:scale-[0.98] cursor-pointer whitespace-nowrap"
                   >
-                    <Plus className="w-4 h-4 stroke-[3]" />
+                    <Plus className="w-4 h-4 stroke-[2.25]" />
                     <span>Tambah Menu Baru</span>
                   </button>
                 </div>

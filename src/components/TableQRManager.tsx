@@ -7,7 +7,6 @@ import {
   ExternalLink,
   Wifi,
   Smartphone,
-  Sparkles,
   QrCode,
   Grid,
   FileCheck
@@ -145,12 +144,12 @@ export const TableQRManager: React.FC = () => {
             <button
               type="button"
               onClick={handlePrint}
-              className="flex-1 sm:flex-none px-5 py-2.5 bg-gradient-to-r from-amber-500 via-amber-400 to-amber-500 hover:from-amber-400 hover:to-amber-300 text-neutral-950 font-black text-xs sm:text-sm rounded-xl shadow-xl shadow-amber-500/25 transition-all flex items-center justify-center gap-2 active:scale-95 cursor-pointer ring-2 ring-amber-400/50"
+              className="flex-1 sm:flex-none px-5 py-2.5 bg-amber-500 hover:bg-amber-400 text-neutral-950 font-semibold text-xs sm:text-sm rounded-lg transition-colors duration-150 flex items-center justify-center gap-2 active:scale-[0.98] cursor-pointer whitespace-nowrap"
             >
               <span>
                 {selectedTable === 'semua'
-                  ? 'CETAK 13 MEJA LANGSUNG (A4)'
-                  : `CETAK ${selectedTable.toUpperCase()}`}
+                  ? 'Cetak 13 Meja (A4)'
+                  : `Cetak ${selectedTable}`}
               </span>
             </button>
           </div>
@@ -222,8 +221,8 @@ export const TableQRManager: React.FC = () => {
               key={tbl}
               className={`printable-card relative rounded-3xl p-6 transition-all border flex flex-col items-center justify-between text-center overflow-hidden ${
                 printTheme === 'lounge'
-                  ? 'bg-gradient-to-b from-neutral-900 via-neutral-900 to-neutral-950 border-amber-500/40 shadow-xl'
-                  : 'bg-white text-neutral-900 border-neutral-300 shadow-md'
+                  ? 'bg-neutral-900 border-amber-500/40'
+                  : 'bg-white text-neutral-900 border-neutral-300'
               }`}
               style={{ pageBreakInside: 'avoid' }}
             >

@@ -699,9 +699,8 @@ export const CashierPOS: React.FC<CashierPOSProps> = ({
               </span>
             </div>
             <div className={`flex items-center gap-2 text-[11px] ${isDark ? 'text-neutral-400' : 'text-neutral-600'}`}>
-              <span className={`inline-flex items-center gap-1 font-semibold ${isDark ? 'text-emerald-400' : 'text-emerald-700'}`}>
-                <span className={`w-2 h-2 rounded-full animate-pulse ${isDark ? 'bg-emerald-400' : 'bg-emerald-600'}`} />
-                Live Sync (13 Meja)
+              <span className={`inline-flex items-center gap-1.5 font-medium ${isDark ? 'text-emerald-400' : 'text-emerald-700'}`}>
+                Live Sync · 13 Meja
               </span>
               <span className={isDark ? 'text-neutral-600' : 'text-neutral-400'}>·</span>
               <span className={`hidden md:inline ${isDark ? 'text-neutral-400' : 'text-neutral-600'}`}>{currentTime}</span>
@@ -753,9 +752,8 @@ export const CashierPOS: React.FC<CashierPOSProps> = ({
               }`}
               title="Notifikasi Browser Aktif! Klik untuk tes bunyi bel & notifikasi"
             >
-              <span className={`w-2 h-2 rounded-full animate-pulse ${isDark ? 'bg-emerald-400' : 'bg-emerald-600'}`} />
               <Bell className={`w-4 h-4 ${isDark ? 'text-emerald-400' : 'text-emerald-700'}`} />
-              <span className="hidden xl:inline">Notif Browser: ON</span>
+              <span className="hidden xl:inline whitespace-nowrap">Notif: Aktif</span>
             </button>
           )}
 
@@ -763,10 +761,10 @@ export const CashierPOS: React.FC<CashierPOSProps> = ({
             <button
               type="button"
               onClick={handleRequestNotificationPermission}
-              className={`p-2 rounded-xl border transition-all flex items-center gap-1.5 text-xs font-bold animate-pulse shadow-md cursor-pointer ${
+              className={`p-2 rounded-xl border transition-colors flex items-center gap-1.5 text-xs font-semibold cursor-pointer ${
                 isDark
-                  ? 'bg-amber-500/20 hover:bg-amber-500/30 text-amber-300 border-amber-500/50'
-                  : 'bg-amber-100 hover:bg-amber-200 text-amber-900 border-amber-400'
+                  ? 'bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 border-amber-500/40'
+                  : 'bg-amber-50 hover:bg-amber-100 text-amber-900 border-amber-300'
               }`}
               title="Klik untuk mengizinkan notifikasi pop-up desktop saat pesanan baru masuk"
             >
@@ -871,11 +869,11 @@ export const CashierPOS: React.FC<CashierPOSProps> = ({
               animate={{ opacity: 1, y: 0, scale: 1 }}
               exit={{ opacity: 0, y: -20, scale: 0.96 }}
               transition={{ type: 'spring', damping: 22, stiffness: 320 }}
-              className="p-4 bg-gradient-to-r from-amber-500 via-amber-400 to-amber-500 text-neutral-950 rounded-2xl shadow-2xl flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 border-2 border-amber-300 ring-4 ring-amber-500/20"
+              className="p-4 bg-amber-500 text-neutral-950 rounded-xl shadow-md flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 border border-amber-400"
             >
               <div className="flex items-center gap-3">
-                <div className="w-11 h-11 rounded-2xl bg-neutral-950 text-amber-400 flex items-center justify-center shrink-0 shadow-lg animate-bounce">
-                  <BellRing className="w-6 h-6 fill-amber-400" />
+                <div className="w-10 h-10 rounded-lg bg-neutral-950 text-amber-400 flex items-center justify-center shrink-0">
+                  <BellRing className="w-5 h-5" />
                 </div>
                 <div>
                   <div className="flex items-center gap-2">
@@ -1690,7 +1688,7 @@ export const CashierPOS: React.FC<CashierPOSProps> = ({
                   Kosong
                 </span>
                 <span className={`flex items-center gap-1.5 ${isDark ? 'text-neutral-400' : 'text-neutral-600'}`}>
-                  <span className="w-2.5 h-2.5 rounded-full bg-amber-500 animate-pulse" />
+                  <span className="w-2.5 h-2.5 rounded-full bg-amber-500" />
                   Ada Tamu
                 </span>
               </div>
@@ -2209,9 +2207,9 @@ export const CashierPOS: React.FC<CashierPOSProps> = ({
                 <button
                   type="button"
                   onClick={() => handlePrintReceipt(selectedReceiptOrder)}
-                  className="flex-1 py-2.5 bg-gradient-to-r from-amber-500 via-amber-400 to-amber-500 hover:from-amber-400 hover:to-amber-300 text-neutral-950 font-black text-xs sm:text-sm rounded-xl flex items-center justify-center gap-2 shadow-lg shadow-amber-500/20 active:scale-95 transition-all cursor-pointer"
+                  className="flex-1 py-2.5 bg-amber-500 hover:bg-amber-400 text-neutral-950 font-semibold text-xs sm:text-sm rounded-xl flex items-center justify-center gap-2 active:scale-[0.99] transition-colors duration-150 cursor-pointer"
                 >
-                  <Printer className="w-4 h-4 stroke-[2.5]" />
+                  <Printer className="w-4 h-4 stroke-[2]" />
                   <span>Cetak Thermal</span>
                 </button>
                 <button
@@ -2314,8 +2312,8 @@ export const CashierPOS: React.FC<CashierPOSProps> = ({
                         </div>
                       )}
                       {it.notes && (
-                        <div className="ml-8 mt-1 text-[11px] font-black text-rose-800 bg-rose-50 px-2 py-1 rounded border-l-4 border-rose-600">
-                          KOKI NOTE: "{it.notes}"
+                        <div className="ml-8 mt-1 text-[11px] font-bold text-rose-800 bg-rose-50 px-2 py-1 rounded border border-rose-300">
+                          Catatan Koki: &ldquo;{it.notes}&rdquo;
                         </div>
                       )}
                     </div>
@@ -2389,12 +2387,12 @@ export const CashierPOS: React.FC<CashierPOSProps> = ({
                         }
                         handlePrintKOT(liveKotOrder);
                       }}
-                      className={`w-full py-2.5 font-black text-xs sm:text-sm rounded-xl flex items-center justify-center gap-2 transition-all ${
+                      className={`w-full py-2.5 font-semibold text-xs sm:text-sm rounded-xl flex items-center justify-center gap-2 transition-colors duration-150 ${
                         kotBlockedByQris
                           ? isDark
                             ? 'bg-neutral-800 text-neutral-500 border border-neutral-700 cursor-not-allowed'
                             : 'bg-neutral-200 text-neutral-400 border border-neutral-300 cursor-not-allowed'
-                          : 'bg-gradient-to-r from-amber-500 via-amber-400 to-amber-500 hover:from-amber-400 hover:to-amber-300 text-neutral-950 shadow-lg shadow-amber-500/20 active:scale-95 cursor-pointer'
+                          : 'bg-amber-500 hover:bg-amber-400 text-neutral-950 active:scale-[0.99] cursor-pointer'
                       }`}
                     >
                       {kotBlockedByQris ? (

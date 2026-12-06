@@ -471,7 +471,7 @@ Metode: ${order.paymentMethod}`;
               <button
                 type="button"
                 onClick={() => downloadReceiptPdf({ ...order, isPaid: isOrderPaid })}
-                className="py-2.5 px-3 bg-gradient-to-r from-amber-500 via-amber-400 to-amber-500 hover:from-amber-400 hover:to-amber-300 text-neutral-950 font-bold text-xs rounded-xl flex items-center justify-center gap-1.5 shadow-md shadow-amber-500/20 active:scale-95 transition-all cursor-pointer"
+                className="py-2.5 px-3 bg-amber-500 hover:bg-amber-400 text-neutral-950 font-semibold text-xs rounded-xl flex items-center justify-center gap-1.5 active:scale-[0.98] transition-colors duration-150 cursor-pointer"
               >
                 <Download className="w-4 h-4" />
                 <span>Unduh File PDF</span>

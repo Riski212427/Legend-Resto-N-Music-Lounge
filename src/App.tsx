@@ -8,9 +8,7 @@ import {
   X,
   CheckCircle2,
   Clock,
-  Flame,
   UtensilsCrossed,
-  Sparkles,
   ArrowRight,
   Music,
   Check,
@@ -835,58 +833,60 @@ export default function App() {
   return (
     <div
       className={`min-h-screen ${
-        isDark ? 'bg-neutral-950 text-neutral-100' : 'bg-neutral-100 text-neutral-900'
+        isDark ? 'bg-[#0B0B0D] text-neutral-100' : 'bg-[#F6F6F4] text-neutral-900'
       } flex justify-center selection:bg-amber-500 selection:text-neutral-950 font-sans transition-colors duration-200`}
     >
-      {/* App Container - Responsive Frame */}
+      {/* App Container - Responsive Editorial Frame */}
       <div
-        className={`w-full max-w-lg ${
-          isDark ? 'bg-neutral-900 border-neutral-800' : 'bg-white border-neutral-200 text-neutral-900 shadow-xl'
-        } border-x min-h-screen flex flex-col pb-28 shadow-2xl relative transition-colors duration-200`}
+        className={`w-full max-w-5xl ${
+          isDark ? 'bg-neutral-900 border-neutral-800' : 'bg-white border-neutral-200 text-neutral-900'
+        } lg:border-x min-h-screen flex flex-col pb-24 relative transition-colors duration-200`}
       >
-        {/* Top Header Lounge Style */}
+        {/* Top Header — Clean Single-Row Navigation */}
         <header
           className={`sticky top-0 z-30 ${
-            isDark ? 'bg-neutral-900/95 border-amber-500/20' : 'bg-white/95 border-amber-500/30'
-          } backdrop-blur-md border-b px-4 py-3 flex items-center justify-between transition-colors duration-200`}
+            isDark ? 'bg-neutral-900/95 border-neutral-800' : 'bg-white/95 border-neutral-200'
+          } backdrop-blur-md border-b px-4 sm:px-6 py-3 flex items-center justify-between gap-4 transition-colors duration-200`}
         >
-          <div>
+          <div className="flex items-center gap-3 min-w-0">
             <button
               type="button"
               onClick={handleOpenStaffLogin}
-              className="flex items-center cursor-pointer select-none active:opacity-80 transition-opacity text-left bg-transparent border-none p-0 focus:outline-none"
+              className="flex items-center cursor-pointer select-none active:opacity-80 transition-opacity text-left bg-transparent border-none p-0 shrink-0"
               title="Klik untuk membuka Login Kasir / Super Admin"
             >
               <BrandLogo size="sm" />
             </button>
             {isTableLocked && (
               <div
-                className="flex items-center gap-1.5 mt-0.5"
+                className={`hidden sm:flex items-center gap-1.5 text-xs pl-3 border-l min-w-0 ${
+                  isDark ? 'border-neutral-800 text-neutral-400' : 'border-neutral-200 text-neutral-600'
+                }`}
                 title="Nomor meja dan nama pemesan terkunci otomatis dari hasil scan QR"
               >
-                <span className={`text-xs ${isDark ? 'text-neutral-400' : 'text-neutral-500'}`}>Pesanan:</span>
-                <span className="inline-flex items-center gap-1 text-xs text-amber-500 font-bold bg-amber-500/15 border border-amber-500/40 px-2 py-0.5 rounded-lg shadow-inner">
-                  <Lock className="w-3 h-3 text-amber-500" />
-                  <span>{tableNumber}</span>
-                  {customerName && (
-                    <span className={`font-semibold truncate max-w-[85px] sm:max-w-[130px] ${isDark ? 'text-neutral-200' : 'text-neutral-800'}`}>
-                      · {customerName}
-                    </span>
-                  )}
+                <Lock className={`w-3 h-3 shrink-0 ${isDark ? 'text-amber-400' : 'text-amber-700'}`} />
+                <span className={`font-semibold whitespace-nowrap ${isDark ? 'text-neutral-100' : 'text-neutral-900'}`}>
+                  {tableNumber}
                 </span>
+                {customerName && (
+                  <>
+                    <span aria-hidden="true">·</span>
+                    <span className="truncate max-w-[160px]">{customerName}</span>
+                  </>
+                )}
               </div>
             )}
           </div>
 
-          <div className="flex items-center gap-1.5">
+          <div className="flex items-center gap-2 shrink-0">
             {/* Global Theme Toggle Button */}
             <button
               type="button"
               onClick={toggleTheme}
-              className={`p-2 rounded-xl border transition-all flex items-center justify-center cursor-pointer active:scale-95 shadow-sm ${
+              className={`w-9 h-9 rounded-lg border transition-colors duration-150 flex items-center justify-center cursor-pointer active:scale-[0.98] ${
                 isDark
-                  ? 'bg-neutral-800 hover:bg-neutral-700 text-amber-400 border-neutral-700/80'
-                  : 'bg-neutral-100 hover:bg-neutral-200 text-amber-600 border-neutral-300'
+                  ? 'bg-neutral-800/80 hover:bg-neutral-800 text-amber-400 border-neutral-700/80'
+                  : 'bg-neutral-50 hover:bg-neutral-100 text-neutral-700 border-neutral-200'
               }`}
               title={isDark ? 'Beralih ke Mode Terang (Light Mode)' : 'Beralih ke Mode Gelap (Dark Mode)'}
               aria-label="Toggle theme"
@@ -897,32 +897,34 @@ export default function App() {
             <button
               type="button"
               onClick={() => setIsScannerOpen(true)}
-              className={`p-2 sm:px-2.5 sm:py-2 rounded-xl border transition-all flex items-center gap-1.5 active:scale-95 shadow-sm cursor-pointer ${
+              className={`h-9 px-2.5 sm:px-3 rounded-lg border transition-colors duration-150 flex items-center gap-1.5 active:scale-[0.98] cursor-pointer whitespace-nowrap shrink-0 ${
                 isDark
-                  ? 'bg-neutral-800 hover:bg-neutral-700 text-amber-400 hover:text-amber-300 border-neutral-700/80'
-                  : 'bg-neutral-100 hover:bg-neutral-200 text-amber-600 hover:text-amber-700 border-neutral-300'
+                  ? 'bg-neutral-800/80 hover:bg-neutral-800 text-neutral-200 border-neutral-700/80'
+                  : 'bg-neutral-50 hover:bg-neutral-100 text-neutral-800 border-neutral-200'
               }`}
               title={isTableLocked ? 'Pindai QR meja baru dengan kamera ponsel' : 'Wajib pindai QR Code meja dengan kamera ponsel'}
             >
-              <Camera className="w-4 h-4 stroke-[2]" />
-              <span className="text-[11px] font-bold hidden xs:inline sm:inline">
+              <Camera className={`w-4 h-4 stroke-[1.75] ${isDark ? 'text-amber-400' : 'text-amber-700'}`} />
+              <span className="text-xs font-medium hidden sm:inline">
                 {isTableLocked ? 'Pindah Meja' : 'Scan Meja'}
               </span>
             </button>
 
             <button
+              type="button"
               onClick={() => setIsCartOpen(true)}
-              className="relative p-2.5 bg-gradient-to-r from-amber-500 to-amber-600 hover:from-amber-400 hover:to-amber-500 text-neutral-950 font-bold rounded-xl transition-transform active:scale-95 shadow-md shadow-amber-500/20 cursor-pointer"
+              className="relative h-9 px-3 bg-amber-500 hover:bg-amber-400 text-neutral-950 font-semibold text-xs rounded-lg flex items-center gap-1.5 transition-colors duration-150 active:scale-[0.98] cursor-pointer whitespace-nowrap shrink-0"
               aria-label="Lihat Keranjang"
             >
-              <ShoppingBag className="w-4 h-4 stroke-[2.5]" />
+              <ShoppingBag className="w-4 h-4 stroke-[2]" />
+              <span className="hidden sm:inline">Keranjang</span>
               <AnimatePresence>
                 {totalItems > 0 && (
                   <motion.span
                     initial={{ scale: 0 }}
                     animate={{ scale: 1 }}
                     exit={{ scale: 0 }}
-                    className="absolute -top-1.5 -right-1.5 bg-neutral-950 text-amber-400 border border-amber-500 text-[10px] font-bold w-5 h-5 rounded-full flex items-center justify-center shadow-sm"
+                    className="ml-0.5 bg-neutral-950 text-amber-400 text-[10px] font-bold font-mono tabular-nums min-w-[18px] h-[18px] px-1 rounded-full flex items-center justify-center"
                   >
                     {totalItems}
                   </motion.span>
@@ -932,95 +934,103 @@ export default function App() {
           </div>
         </header>
 
-        {/* Dynamic Popular & Most Ordered Recommendations below header */}
-        <PopularRecommendations
-          allOrders={allOrders}
-          menuCatalog={menuCatalog}
-          cart={cart}
-          onAddToCart={handleInitiateAdd}
-          formatRupiah={formatRupiah}
-        />
-
-        {/* Hero Welcome Card with Gold Lounge Trim */}
-        <div
-          className={`mx-4 mt-3 p-3.5 rounded-2xl border flex items-start gap-3 shadow-inner transition-colors duration-200 ${
-            isDark
-              ? 'bg-gradient-to-br from-neutral-800 to-neutral-900 border-amber-500/30'
-              : 'bg-gradient-to-br from-amber-50 to-orange-50/70 border-amber-300 shadow-xs'
+        {/* Editorial Welcome Hero */}
+        <section
+          className={`px-4 sm:px-6 pt-6 sm:pt-8 pb-5 border-b transition-colors duration-200 ${
+            isDark ? 'border-neutral-800' : 'border-neutral-200'
           }`}
         >
-          <div className={`w-8 h-8 rounded-xl flex items-center justify-center shrink-0 border ${
-            isDark ? 'bg-amber-500/20 text-amber-500 border-amber-500/30' : 'bg-amber-100 text-amber-700 border-amber-300'
-          }`}>
-            {isTableLocked ? (
-              <Lock className={`w-4 h-4 ${isDark ? 'text-amber-500' : 'text-amber-700'}`} />
-            ) : (
-              <Sparkles className={`w-4 h-4 ${isDark ? 'text-amber-500' : 'text-amber-700'}`} />
-            )}
-          </div>
-          <div className="text-xs leading-relaxed flex-1">
-            <p className={`font-bold ${isDark ? 'text-amber-500' : 'text-amber-800'}`}>
-              {isTableLocked && customerName
-                ? `Selamat Datang, ${customerName}! (${tableNumber})`
-                : isTableLocked
-                ? `Pesanan Terverifikasi untuk ${tableNumber}`
-                : "Menu Resmi Legend Resto 'N Music Lounge"}
-            </p>
-            <p className={`text-[11px] mt-0.5 ${isDark ? 'text-neutral-400' : 'text-neutral-700'}`}>
-              {isTableLocked && customerEmail
-                ? `Nomor meja & pemesan otomatis tercatat (terkunci). Struk digital dikirim ke: ${customerEmail}${customerWhatsapp ? ` & WA ${formatWhatsappDisplay(customerWhatsapp)}` : ''}.`
-                : isTableLocked
-                ? `Nomor meja terkunci otomatis sesuai barcode QR di meja Anda. Silakan isi data pemesan untuk struk.`
-                : 'Pilihan protein olahan kambing, iga sapi slow-cooked, aneka nasi & mie wok-hei, snack, dan minuman segar.'}
-            </p>
+          <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
+            <div className="max-w-2xl space-y-1.5">
+              {isTableLocked ? (
+                <div
+                  className={`flex items-center gap-1.5 text-xs ${
+                    isDark ? 'text-amber-400' : 'text-amber-700'
+                  }`}
+                >
+                  <Lock className="w-3.5 h-3.5 shrink-0" />
+                  <span className="font-medium">{tableNumber}</span>
+                  <span aria-hidden="true">·</span>
+                  <span>Terkunci otomatis via QR</span>
+                </div>
+              ) : (
+                <p className={`text-xs font-medium ${isDark ? 'text-amber-400' : 'text-amber-700'}`}>
+                  Legend Resto &apos;N Music Lounge · Pemesanan Meja
+                </p>
+              )}
+
+              <h1
+                className={`text-2xl sm:text-4xl font-serif font-semibold tracking-tight leading-tight ${
+                  isDark ? 'text-neutral-50' : 'text-neutral-900'
+                }`}
+              >
+                {isTableLocked && customerName
+                  ? `Selamat datang, ${customerName}`
+                  : isTableLocked
+                  ? `Pesanan untuk ${tableNumber}`
+                  : 'Kuliner Hangat & Musik Live'}
+              </h1>
+
+              <p
+                className={`text-xs sm:text-sm leading-relaxed ${
+                  isDark ? 'text-neutral-400' : 'text-neutral-600'
+                }`}
+              >
+                {isTableLocked && customerEmail
+                  ? `Struk digital dikirim ke ${customerEmail}${customerWhatsapp ? ` · WA ${formatWhatsappDisplay(customerWhatsapp)}` : ''}.`
+                  : isTableLocked
+                  ? 'Nomor meja terkunci sesuai QR di meja Anda. Pilih hidangan lalu lengkapi data pemesan saat checkout.'
+                  : 'Olahan kambing pilihan, iga sapi slow-cooked, nasi & mie wok-hei, snack lounge, dan minuman segar.'}
+              </p>
+            </div>
 
             {isTableLocked && (
               <button
                 type="button"
                 onClick={() => setIsScannerOpen(true)}
-                className={`mt-2.5 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-[11px] font-bold transition-all active:scale-95 cursor-pointer border ${
+                className={`self-start sm:self-end inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-medium transition-colors duration-150 cursor-pointer border whitespace-nowrap shrink-0 ${
                   isDark
-                    ? 'bg-amber-500/15 hover:bg-amber-500/25 text-amber-500 border-amber-500/40'
-                    : 'bg-amber-100 hover:bg-amber-200 text-amber-900 border-amber-300 shadow-2xs'
+                    ? 'bg-neutral-800/80 hover:bg-neutral-800 text-neutral-200 border-neutral-700'
+                    : 'bg-neutral-50 hover:bg-neutral-100 text-neutral-800 border-neutral-200'
                 }`}
               >
-                <Camera className={`w-3.5 h-3.5 ${isDark ? 'text-amber-500' : 'text-amber-700'}`} />
-                <span>Pindah Meja? Buka Kamera & Scan Meja Baru</span>
+                <Camera className={`w-3.5 h-3.5 ${isDark ? 'text-amber-400' : 'text-amber-700'}`} />
+                <span>Pindah Meja</span>
               </button>
             )}
           </div>
-        </div>
+        </section>
 
         {/* Live Order Tracker for This Table (Pelacak Status Pesanan Meja) */}
         <AnimatePresence>
           {activeTableOrder && (
             <motion.div
-              initial={{ opacity: 0, y: -10 }}
+              initial={{ opacity: 0, y: -8 }}
               animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0, y: -10 }}
-              className={`mx-4 mt-3 rounded-2xl p-3.5 shadow-lg space-y-3 relative overflow-hidden border transition-colors ${
+              exit={{ opacity: 0, y: -8 }}
+              transition={{ duration: 0.18 }}
+              className={`mx-4 sm:mx-6 mt-5 rounded-xl p-4 space-y-3 border transition-colors ${
                 isDark
-                  ? 'bg-neutral-900 border-amber-500/50 shadow-amber-500/5'
-                  : 'bg-white border-amber-500/60 shadow-neutral-200/80 text-neutral-900'
+                  ? 'bg-neutral-950/60 border-neutral-800'
+                  : 'bg-neutral-50/90 border-neutral-200 text-neutral-900'
               }`}
             >
-              <div className={`flex items-center justify-between pb-2 border-b gap-2 ${isDark ? 'border-neutral-800' : 'border-neutral-200'}`}>
-                <div className="flex items-center gap-2 min-w-0">
-                  <span className="w-2.5 h-2.5 rounded-full bg-amber-500 animate-pulse shrink-0" />
-                  <span className={`text-xs font-black truncate ${isDark ? 'text-amber-500' : 'text-amber-700'}`}>
+              <div className={`flex items-center justify-between pb-2.5 border-b gap-2 ${isDark ? 'border-neutral-800' : 'border-neutral-200'}`}>
+                <div className="flex items-center gap-2 min-w-0 text-xs">
+                  <span className={`font-semibold truncate ${isDark ? 'text-amber-400' : 'text-amber-800'}`}>
                     Pesanan {activeTableOrder.tableNumber}
                   </span>
-                  <span className={`font-mono text-[10px] font-bold hidden xs:inline ${isDark ? 'text-neutral-400' : 'text-neutral-600'}`}>
+                  <span aria-hidden="true" className={isDark ? 'text-neutral-600' : 'text-neutral-400'}>·</span>
+                  <span className={`font-mono text-[11px] tabular-nums hidden xs:inline ${isDark ? 'text-neutral-400' : 'text-neutral-600'}`}>
                     {activeTableOrder.orderNumber}
                   </span>
                   {activeTableOrders.length > 1 && (
-                    <span className={`px-1.5 py-0.2 rounded text-[9px] font-bold border ${
-                      isDark
-                        ? 'bg-amber-500/20 text-amber-400 border-amber-500/40'
-                        : 'bg-amber-100 text-amber-800 border-amber-300'
-                    }`}>
-                      {activeTableOrders.length} Tiket Aktif
-                    </span>
+                    <>
+                      <span aria-hidden="true" className={isDark ? 'text-neutral-600' : 'text-neutral-400'}>·</span>
+                      <span className={`text-[11px] font-medium whitespace-nowrap ${isDark ? 'text-neutral-300' : 'text-neutral-700'}`}>
+                        {activeTableOrders.length} tiket aktif
+                      </span>
+                    </>
                   )}
                 </div>
 
@@ -1082,43 +1092,36 @@ export default function App() {
                 </div>
               )}
 
-              {/* Special Animated Banner when Status is 'Siap Diantar' */}
+              {/* Ready Banner when Status is 'Siap Diantar' */}
               {activeTableOrder.status === 'siap' && (
-                <motion.div
-                  initial={{ scale: 0.95, opacity: 0 }}
-                  animate={{ scale: 1, opacity: 1 }}
-                  className={`p-3 border-2 rounded-2xl flex items-center justify-between gap-2 shadow-lg ${
+                <div
+                  className={`p-3 border rounded-xl flex items-center justify-between gap-3 ${
                     isDark
-                      ? 'bg-gradient-to-r from-emerald-950/90 via-emerald-900/60 to-neutral-900 border-emerald-500/80 shadow-emerald-500/20'
-                      : 'bg-gradient-to-r from-emerald-50 via-emerald-100/80 to-white border-emerald-500 shadow-emerald-500/10'
+                      ? 'bg-emerald-950/60 border-emerald-500/50'
+                      : 'bg-emerald-50 border-emerald-300'
                   }`}
                 >
                   <div className="flex items-center gap-2.5 min-w-0">
-                    <motion.div
-                      animate={{ rotate: [-12, 12, -12, 12, 0], scale: [1, 1.2, 1] }}
-                      transition={{ repeat: Infinity, duration: 1.4 }}
-                      className="w-8 h-8 rounded-xl bg-emerald-500 text-neutral-950 flex items-center justify-center shrink-0 shadow-md shadow-emerald-500/30"
-                    >
-                      <Bell className="w-4 h-4 fill-neutral-950 stroke-[2.5]" />
-                    </motion.div>
+                    <div className="w-8 h-8 rounded-lg bg-emerald-600 text-white flex items-center justify-center shrink-0">
+                      <Bell className="w-4 h-4" />
+                    </div>
                     <div className="min-w-0">
-                      <span className={`text-xs font-black block truncate ${isDark ? 'text-emerald-300' : 'text-emerald-900'}`}>
-                        Ting! Pesanan Siap Disajikan!
+                      <span className={`text-xs font-semibold block truncate ${isDark ? 'text-emerald-300' : 'text-emerald-900'}`}>
+                        Pesanan Siap Disajikan
                       </span>
-                      <span className={`text-[10px] block leading-tight ${isDark ? 'text-emerald-200/90' : 'text-emerald-700'}`}>
-                        Pelayan sedang membawa nampan makanan ke meja Anda.
+                      <span className={`text-[11px] block leading-tight ${isDark ? 'text-emerald-200/80' : 'text-emerald-700'}`}>
+                        Pelayan sedang membawa hidangan ke meja Anda.
                       </span>
                     </div>
                   </div>
                   <button
                     type="button"
                     onClick={() => playCustomerReadyChime(activeTableOrder.tableNumber)}
-                    className="px-2.5 py-1.5 bg-emerald-500 hover:bg-emerald-400 text-neutral-950 rounded-xl text-[10px] font-black shrink-0 transition-colors shadow-md active:scale-95 flex items-center gap-1 cursor-pointer"
+                    className="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-500 text-white rounded-lg text-xs font-semibold shrink-0 transition-colors cursor-pointer whitespace-nowrap"
                   >
-                    <span>Bunyikan</span>
-                    <Bell className="w-3 h-3 fill-neutral-950" />
+                    Bunyikan
                   </button>
-                </motion.div>
+                </div>
               )}
 
               {/* 3-Step Stepper Progress Bar */}
@@ -1230,14 +1233,14 @@ export default function App() {
 
                   {/* Step 3 */}
                   <div
-                    className={`text-center space-y-1 p-2 rounded-xl transition-all ${
+                    className={`text-center space-y-1 p-2 rounded-xl transition-colors border ${
                       activeTableOrder.status === 'siap'
                         ? isDark
-                          ? 'bg-emerald-500/25 border-2 border-emerald-500 text-emerald-300 shadow-md ring-2 ring-emerald-500/30 animate-pulse'
-                          : 'bg-emerald-50 border-2 border-emerald-500 text-emerald-900 shadow-md ring-2 ring-emerald-500/25 animate-pulse'
+                          ? 'bg-emerald-500/20 border-emerald-500/60 text-emerald-300'
+                          : 'bg-emerald-50 border-emerald-400 text-emerald-900'
                         : isDark
-                        ? 'bg-neutral-900/60 text-neutral-500 border border-neutral-800'
-                        : 'bg-neutral-100 text-neutral-600 border border-neutral-200'
+                        ? 'bg-neutral-900/60 text-neutral-500 border-neutral-800'
+                        : 'bg-neutral-100 text-neutral-600 border-neutral-200'
                     }`}
                   >
                     <div
@@ -1351,10 +1354,10 @@ export default function App() {
               initial={{ opacity: 0, y: -10 }}
               animate={{ opacity: 1, y: 0 }}
               exit={{ opacity: 0, y: -10 }}
-              className={`mx-4 mt-3 border rounded-2xl p-3.5 shadow-md space-y-2 relative overflow-hidden transition-colors ${
+              className={`mx-4 sm:mx-6 mt-5 border rounded-xl p-4 space-y-2 transition-colors ${
                 isDark
-                  ? 'bg-neutral-900 border-amber-500/40 text-neutral-100'
-                  : 'bg-white border-amber-400 text-neutral-900 shadow-neutral-200/80'
+                  ? 'bg-neutral-950/60 border-neutral-800 text-neutral-100'
+                  : 'bg-neutral-50/90 border-neutral-200 text-neutral-900'
               }`}
             >
               <div className="flex items-start justify-between gap-2">
@@ -1420,20 +1423,9 @@ export default function App() {
                     </p>
                   )}
                   {finishedTableOrder.rating.aspects && finishedTableOrder.rating.aspects.length > 0 && (
-                    <div className="flex flex-wrap gap-1 pt-0.5">
-                      {finishedTableOrder.rating.aspects.map((asp, i) => (
-                        <span
-                          key={i}
-                          className={`px-2 py-0.5 rounded-md border text-[9px] font-bold ${
-                            isDark
-                              ? 'bg-amber-500/10 border-amber-500/30 text-amber-300'
-                              : 'bg-amber-50 border-amber-300 text-amber-800'
-                          }`}
-                        >
-                          ✓ {asp}
-                        </span>
-                      ))}
-                    </div>
+                    <p className={`text-[11px] pt-0.5 ${isDark ? 'text-neutral-400' : 'text-neutral-600'}`}>
+                      {finishedTableOrder.rating.aspects.join(' · ')}
+                    </p>
                   )}
                 </div>
               ) : (
@@ -1445,182 +1437,212 @@ export default function App() {
           )}
         </AnimatePresence>
 
-        {/* Search Bar */}
-        <div className="px-4 pt-3 pb-1">
-          <div className="relative flex items-center">
-            <Search className="w-4 h-4 text-neutral-500 absolute left-3.5 pointer-events-none" />
-            <input
-              type="text"
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Cari sate kambing, iga bakar, jus, indomie..."
-              className={`w-full pl-9 pr-4 py-2.5 text-xs rounded-xl focus:outline-none transition-all ${
-                isDark
-                  ? 'text-neutral-200 bg-neutral-800/80 hover:bg-neutral-800 focus:bg-neutral-800 border border-neutral-700/80 focus:border-amber-500/80 placeholder:text-neutral-500'
-                  : 'text-neutral-900 bg-neutral-100 hover:bg-neutral-100 focus:bg-white border border-neutral-300 focus:border-amber-500 placeholder:text-neutral-400'
-              }`}
-            />
-          </div>
-        </div>
+        {/* Dynamic Popular & Most Ordered Recommendations */}
+        <PopularRecommendations
+          allOrders={allOrders}
+          menuCatalog={menuCatalog}
+          cart={cart}
+          onAddToCart={handleInitiateAdd}
+          formatRupiah={formatRupiah}
+        />
 
-        {/* Category Horizontal Filter with Framer Motion Layout Animation */}
-        <div className="px-4 py-2 flex items-center gap-1.5 overflow-x-auto no-scrollbar">
-          {CATEGORIES.map((cat) => {
-            const isActive = selectedCategory === cat.id;
-            return (
-              <button
-                key={cat.id}
-                onClick={() => setSelectedCategory(cat.id)}
-                className={`relative px-3.5 py-1.5 text-xs font-semibold rounded-xl whitespace-nowrap transition-colors cursor-pointer ${
-                  isActive
-                    ? 'text-neutral-950 font-bold'
-                    : isDark
-                    ? 'bg-neutral-800/80 text-neutral-400 hover:text-neutral-200 hover:bg-neutral-800'
-                    : 'bg-neutral-100 text-neutral-600 hover:text-neutral-900 hover:bg-neutral-200/70 border border-neutral-200'
+        {/* Menu Catalog Section */}
+        <main className="px-4 sm:px-6 pt-6 flex-1 space-y-5">
+          {/* Section Heading + Search */}
+          <div className="flex flex-col md:flex-row md:items-end justify-between gap-3">
+            <div>
+              <h2
+                className={`text-xl sm:text-2xl font-serif font-semibold tracking-tight ${
+                  isDark ? 'text-neutral-100' : 'text-neutral-900'
                 }`}
               >
-                {isActive && (
-                  <motion.div
-                    layoutId="activeCategoryPill"
-                    transition={{ type: 'spring', damping: 26, stiffness: 360 }}
-                    className="absolute inset-0 bg-amber-500 rounded-xl shadow-md shadow-amber-500/25"
-                  />
+                Daftar Menu
+              </h2>
+              <p className={`text-xs mt-0.5 tabular-nums ${isDark ? 'text-neutral-400' : 'text-neutral-500'}`}>
+                {filteredMenu.length} pilihan tersedia
+                {searchQuery && (
+                  <>
+                    {' · '}
+                    <button
+                      type="button"
+                      onClick={() => setSearchQuery('')}
+                      className={`underline cursor-pointer ${
+                        isDark ? 'text-amber-400 hover:text-amber-300' : 'text-amber-700 hover:text-amber-800'
+                      }`}
+                    >
+                      Reset pencarian
+                    </button>
+                  </>
                 )}
-                <span className="relative z-10">{cat.label}</span>
-              </button>
-            );
-          })}
-        </div>
+              </p>
+            </div>
 
-        {/* Menu Items List with Smooth Transition */}
-        <main className="px-4 pt-1 flex-1 space-y-3">
-          <div className={`text-xs flex justify-between items-center py-1 ${isDark ? 'text-neutral-400' : 'text-neutral-500'}`}>
-            <span>Daftar Menu ({filteredMenu.length})</span>
-            {searchQuery && (
-              <button
-                onClick={() => setSearchQuery('')}
-                className="text-amber-500 hover:underline text-[11px] cursor-pointer"
-              >
-                Reset pencarian
-              </button>
-            )}
+            <div className="relative flex items-center w-full md:w-72">
+              <Search className="w-4 h-4 text-neutral-400 absolute left-3 pointer-events-none" />
+              <input
+                type="text"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="Cari sate, iga bakar, jus..."
+                className={`w-full pl-9 pr-3.5 py-2 text-xs rounded-lg focus:outline-none transition-colors ${
+                  isDark
+                    ? 'text-neutral-100 bg-neutral-800/70 focus:bg-neutral-800 border border-neutral-700/80 focus:border-amber-500 placeholder:text-neutral-500'
+                    : 'text-neutral-900 bg-neutral-50 focus:bg-white border border-neutral-200 focus:border-amber-600 placeholder:text-neutral-400'
+                }`}
+              />
+            </div>
+          </div>
+
+          {/* Category Horizontal Interactive Filter */}
+          <div
+            className={`flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-3 border-b ${
+              isDark ? 'border-neutral-800' : 'border-neutral-200'
+            }`}
+          >
+            {CATEGORIES.map((cat) => {
+              const isActive = selectedCategory === cat.id;
+              return (
+                <button
+                  key={cat.id}
+                  type="button"
+                  onClick={() => setSelectedCategory(cat.id)}
+                  className={`relative px-3.5 py-1.5 text-xs font-medium rounded-lg whitespace-nowrap shrink-0 transition-colors duration-150 cursor-pointer ${
+                    isActive
+                      ? 'text-neutral-950 font-semibold'
+                      : isDark
+                      ? 'text-neutral-400 hover:text-neutral-100 hover:bg-neutral-800/80'
+                      : 'text-neutral-600 hover:text-neutral-900 hover:bg-neutral-100'
+                  }`}
+                >
+                  {isActive && (
+                    <motion.div
+                      layoutId="activeCategoryPill"
+                      transition={{ type: 'spring', damping: 28, stiffness: 380 }}
+                      className="absolute inset-0 bg-amber-500 rounded-lg"
+                    />
+                  )}
+                  <span className="relative z-10">{cat.label}</span>
+                </button>
+              );
+            })}
           </div>
 
           <AnimatePresence mode="wait">
             <motion.div
               key={`${selectedCategory}-${searchQuery}`}
-              initial={{ opacity: 0, y: 8 }}
+              initial={{ opacity: 0, y: 6 }}
               animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0, y: -8 }}
-              transition={{ duration: 0.22, ease: 'easeOut' }}
-              className="space-y-3"
+              exit={{ opacity: 0, y: -6 }}
+              transition={{ duration: 0.16, ease: 'easeOut' }}
             >
               {filteredMenu.length === 0 ? (
                 <div className="py-16 text-center text-neutral-500 space-y-2">
-                  <UtensilsCrossed className="w-10 h-10 mx-auto stroke-1 text-neutral-600" />
-                  <p className={`text-sm font-semibold ${isDark ? 'text-neutral-300' : 'text-neutral-700'}`}>
+                  <UtensilsCrossed className="w-9 h-9 mx-auto stroke-[1.25] text-neutral-500" />
+                  <p className={`text-sm font-semibold ${isDark ? 'text-neutral-200' : 'text-neutral-800'}`}>
                     Menu tidak ditemukan
                   </p>
                   <p className="text-xs text-neutral-500">
-                    Silakan coba kata kunci lain atau pilih kategori Semua Menu.
+                    Coba kata kunci lain atau pilih kategori Semua Menu.
                   </p>
                 </div>
               ) : (
-                <div className="space-y-3">
-                  {filteredMenu.map((item, idx) => {
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5 sm:gap-4">
+                  {filteredMenu.map((item) => {
                     const totalInCartForThisItem = cart
                       .filter((c) => c.menu.id === item.id)
                       .reduce((sum, c) => sum + c.quantity, 0);
+                    const isSoldOut = soldOutItems.includes(item.id);
 
                     return (
-                      <motion.div
+                      <article
                         key={item.id}
-                        initial={{ opacity: 0, y: 10 }}
-                        animate={{ opacity: 1, y: 0 }}
-                        transition={{ duration: 0.2, delay: Math.min(idx * 0.02, 0.2) }}
-                        className={`p-3.5 rounded-2xl border flex gap-3.5 items-start transition-colors ${
+                        className={`p-3.5 rounded-xl border flex gap-3.5 items-start transition-colors duration-150 ${
                           isDark
-                            ? 'bg-neutral-800/60 border-neutral-800 hover:border-amber-500/40 shadow-xs'
-                            : 'bg-white border-neutral-200 shadow-xs hover:border-amber-500/40 text-neutral-900'
+                            ? 'bg-neutral-900 border-neutral-800 hover:border-neutral-700'
+                            : 'bg-white border-neutral-200 hover:border-neutral-300 text-neutral-900'
                         }`}
                       >
-                        {/* Media Thumbnail or Category Badge */}
+                        {/* Media Thumbnail with Built-In Resilient Fallback */}
                         <div
-                          className={`relative w-20 h-20 rounded-xl overflow-hidden shrink-0 border flex items-center justify-center ${
-                            isDark ? 'bg-neutral-800 border-neutral-700/50' : 'bg-neutral-100 border-neutral-200'
+                          className={`relative w-24 h-24 sm:w-28 sm:h-28 rounded-lg overflow-hidden shrink-0 flex items-center justify-center ${
+                            isDark ? 'bg-neutral-800' : 'bg-neutral-100'
                           }`}
                         >
-                          {item.image ? (
+                          <div className="text-center p-2 pointer-events-none select-none">
+                            <Music className={`w-5 h-5 mx-auto mb-1 stroke-[1.25] ${isDark ? 'text-neutral-600' : 'text-neutral-400'}`} />
+                            <span className={`text-[10px] block truncate max-w-[72px] ${isDark ? 'text-neutral-500' : 'text-neutral-500'}`}>
+                              {item.category.replace('_', ' ')}
+                            </span>
+                          </div>
+
+                          {item.image && (
                             <img
                               src={item.image}
                               alt={item.name}
+                              loading="lazy"
                               referrerPolicy="no-referrer"
                               onError={(e) => {
                                 (e.currentTarget as HTMLElement).style.display = 'none';
                               }}
-                              className="w-full h-full object-cover"
+                              className="absolute inset-0 w-full h-full object-cover"
                             />
-                          ) : (
-                            <div className="text-center p-2">
-                              <Music className="w-6 h-6 text-amber-500/40 mx-auto mb-1 stroke-1" />
-                              <span className="text-[9px] uppercase tracking-wider text-amber-500/70 font-semibold block truncate">
-                                {item.category.replace('_', ' ')}
-                              </span>
-                            </div>
                           )}
 
-                          {item.isPopular && (
-                            <span className="absolute top-1 left-1 bg-amber-500 text-neutral-950 text-[9px] font-bold px-1.5 py-0.5 rounded shadow-xs flex items-center gap-0.5">
-                              <Flame className="w-2.5 h-2.5 fill-neutral-950" />
-                              Top
-                            </span>
-                          )}
-
-                          {soldOutItems.includes(item.id) && (
-                            <span className="absolute inset-0 bg-neutral-950/80 backdrop-blur-xs flex items-center justify-center text-[10px] font-black text-rose-400 border border-rose-500/40 uppercase tracking-wider">
+                          {isSoldOut && (
+                            <span className="absolute inset-0 bg-neutral-950/75 flex items-center justify-center text-[11px] font-semibold text-neutral-100">
                               Habis
                             </span>
                           )}
                         </div>
 
                         {/* Details */}
-                        <div className="flex-1 min-w-0 flex flex-col justify-between self-stretch">
+                        <div className="flex-1 min-w-0 flex flex-col justify-between self-stretch gap-2">
                           <div>
-                            {item.subCategory && (
-                              <span className="text-[10px] text-amber-500 font-medium uppercase tracking-wider block">
-                                {item.subCategory}
-                              </span>
+                            {(item.subCategory || item.isPopular) && (
+                              <div className={`flex items-center gap-1.5 text-[11px] truncate ${isDark ? 'text-neutral-400' : 'text-neutral-500'}`}>
+                                {item.subCategory && <span className="truncate">{item.subCategory}</span>}
+                                {item.subCategory && item.isPopular && <span aria-hidden="true">·</span>}
+                                {item.isPopular && (
+                                  <span className={isDark ? 'text-amber-400 font-medium' : 'text-amber-700 font-medium'}>
+                                    Favorit
+                                  </span>
+                                )}
+                              </div>
                             )}
-                            <h2 className={`text-sm font-bold line-clamp-1 ${isDark ? 'text-neutral-100' : 'text-neutral-900'}`}>
+                            <h3 className={`text-sm sm:text-[15px] font-semibold line-clamp-1 mt-0.5 ${isDark ? 'text-neutral-100' : 'text-neutral-900'}`}>
                               {item.name}
-                            </h2>
-                            <p className={`text-[11px] line-clamp-2 mt-0.5 leading-relaxed ${isDark ? 'text-neutral-400' : 'text-neutral-600'}`}>
+                            </h3>
+                            <p className={`text-xs line-clamp-2 mt-1 leading-relaxed ${isDark ? 'text-neutral-400' : 'text-neutral-600'}`}>
                               {item.description}
                             </p>
                           </div>
 
                           {/* Price & Action */}
-                          <div className="flex items-center justify-between pt-2 mt-auto">
-                            <span className="text-xs font-bold font-mono text-amber-500 tabular-nums">
+                          <div className="flex items-center justify-between gap-2 pt-1 mt-auto">
+                            <span className={`text-sm font-semibold font-mono tabular-nums ${isDark ? 'text-neutral-100' : 'text-neutral-900'}`}>
                               {formatRupiah(item.price)}
                             </span>
 
-                            {soldOutItems.includes(item.id) ? (
-                              <span className={`px-2.5 py-1 text-[11px] font-bold rounded-lg border cursor-not-allowed ${
-                                isDark ? 'bg-neutral-800 text-neutral-500 border-neutral-700/80' : 'bg-neutral-100 text-neutral-400 border-neutral-300'
-                              }`}>
-                                Stok Habis
+                            {isSoldOut ? (
+                              <span className={`text-xs font-medium ${isDark ? 'text-neutral-500' : 'text-neutral-400'}`}>
+                                Stok habis
                               </span>
                             ) : (
                               <button
                                 type="button"
                                 onClick={() => handleInitiateAdd(item)}
-                                className="px-3 py-1.5 bg-amber-500 hover:bg-amber-400 text-neutral-950 text-xs font-bold rounded-lg flex items-center gap-1 transition-transform active:scale-95 shadow-sm shadow-amber-500/20 cursor-pointer"
+                                className={`px-3 py-1.5 text-xs font-semibold rounded-lg flex items-center gap-1 transition-colors duration-150 active:scale-[0.98] cursor-pointer whitespace-nowrap shrink-0 ${
+                                  totalInCartForThisItem > 0
+                                    ? 'bg-amber-500 hover:bg-amber-400 text-neutral-950'
+                                    : isDark
+                                    ? 'bg-neutral-800 hover:bg-amber-500 text-neutral-100 hover:text-neutral-950'
+                                    : 'bg-neutral-900 hover:bg-amber-500 text-white hover:text-neutral-950'
+                                }`}
                               >
-                                <Plus className="w-3.5 h-3.5 stroke-[3]" />
+                                <Plus className="w-3.5 h-3.5 stroke-[2.25]" />
                                 <span>Pesan</span>
                                 {totalInCartForThisItem > 0 && (
-                                  <span className="ml-1 px-1.5 py-0.2 bg-neutral-950 text-amber-400 rounded-full text-[10px]">
+                                  <span className="ml-0.5 px-1.5 bg-neutral-950 text-amber-400 rounded-full text-[10px] font-mono tabular-nums">
                                     {totalInCartForThisItem}
                                   </span>
                                 )}
@@ -1628,7 +1650,7 @@ export default function App() {
                             )}
                           </div>
                         </div>
-                      </motion.div>
+                      </article>
                     );
                   })}
                 </div>
@@ -1637,53 +1659,49 @@ export default function App() {
           </AnimatePresence>
         </main>
 
-        {/* Discrete Footer for Customers with Staff Portal Link */}
-        <footer className={`mx-4 mt-6 pt-6 pb-20 border-t text-center text-xs space-y-2.5 transition-colors ${
-          isDark ? 'border-neutral-800 text-neutral-500' : 'border-neutral-200 text-neutral-500'
-        }`}>
-          <div className="flex justify-center">
-            <BrandLogo size="xs" />
-          </div>
-          <p className="text-[11px]">
-            Sistem Pemesanan Meja Mandiri · Pengalaman Kuliner & Musik Live
+        {/* Quiet Editorial Footer */}
+        <footer
+          className={`mx-4 sm:mx-6 mt-12 pt-6 pb-16 border-t flex flex-col sm:flex-row items-center justify-between gap-3 text-xs transition-colors ${
+            isDark ? 'border-neutral-800 text-neutral-500' : 'border-neutral-200 text-neutral-500'
+          }`}
+        >
+          <BrandLogo size="xs" />
+          <p className="text-[11px] text-center sm:text-right">
+            Pemesanan Meja Mandiri · Legend Resto &apos;N Music Lounge
           </p>
         </footer>
 
-        {/* Floating Cart Button Animated */}
+        {/* Compact Floating Cart Bar */}
         <AnimatePresence>
           {totalItems > 0 && (
             <motion.div
-              initial={{ opacity: 0, y: 40, scale: 0.95 }}
-              animate={{ opacity: 1, y: 0, scale: 1 }}
-              exit={{ opacity: 0, y: 30, scale: 0.95 }}
-              transition={{ type: 'spring', damping: 25, stiffness: 350 }}
-              className={`fixed bottom-0 left-0 right-0 p-3 flex justify-center z-40 transition-colors ${
-                isDark
-                  ? 'bg-gradient-to-t from-neutral-950 via-neutral-950/95 to-transparent'
-                  : 'bg-gradient-to-t from-neutral-100 via-neutral-100/95 to-transparent'
-              }`}
+              initial={{ opacity: 0, y: 24 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: 24 }}
+              transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
+              className="fixed bottom-3 left-0 right-0 px-4 flex justify-center z-40 pointer-events-none"
             >
-              <div className="w-full max-w-lg">
+              <div className="w-full max-w-xl pointer-events-auto">
                 <button
                   type="button"
                   onClick={() => setIsCartOpen(true)}
-                  className="w-full p-3.5 bg-gradient-to-r from-amber-500 to-amber-600 hover:from-amber-400 hover:to-amber-500 text-neutral-950 rounded-2xl shadow-xl shadow-amber-500/20 flex items-center justify-between active:scale-[0.99] transition-all font-bold"
+                  className="w-full px-4 py-3 bg-amber-500 hover:bg-amber-400 text-neutral-950 rounded-xl shadow-lg flex items-center justify-between gap-3 active:scale-[0.99] transition-colors duration-150 font-semibold cursor-pointer"
                 >
-                  <div className="flex items-center gap-2">
-                    <span className="w-6 h-6 rounded-lg bg-neutral-950 text-amber-400 text-xs font-black flex items-center justify-center">
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <span className="w-6 h-6 rounded-md bg-neutral-950 text-amber-400 text-xs font-bold font-mono tabular-nums flex items-center justify-center shrink-0">
                       {totalItems}
                     </span>
-                    <span className="text-xs font-bold tracking-tight">
-                      Pesanan {tableNumber}
+                    <span className="text-xs font-semibold truncate">
+                      Pesanan · {tableNumber}
                     </span>
                   </div>
-                  <div className="flex items-center gap-2">
-                    <span className="text-xs font-black font-mono tabular-nums">
+                  <div className="flex items-center gap-2.5 shrink-0">
+                    <span className="text-xs font-bold font-mono tabular-nums">
                       {formatRupiah(totalPrice)}
                     </span>
-                    <span className="text-xs bg-neutral-950 text-amber-400 px-2.5 py-1 rounded-lg font-bold flex items-center gap-1">
+                    <span className="text-xs bg-neutral-950 text-amber-400 px-2.5 py-1 rounded-md font-semibold flex items-center gap-1 whitespace-nowrap">
                       <span>Lihat</span>
-                      <ArrowRight className="w-3.5 h-3.5 stroke-[2.5]" />
+                      <ArrowRight className="w-3.5 h-3.5 stroke-[2]" />
                     </span>
                   </div>
                 </button>
@@ -2858,44 +2876,31 @@ export default function App() {
                   isDark ? 'bg-neutral-900 text-neutral-100' : 'bg-white text-neutral-900'
                 }`}
               >
-                {/* Glow Backdrop */}
-                <div className="absolute -top-12 -right-12 w-32 h-32 bg-emerald-500/20 rounded-full blur-2xl pointer-events-none" />
-                <div className="absolute -bottom-12 -left-12 w-32 h-32 bg-amber-500/15 rounded-full blur-2xl pointer-events-none" />
-
-                {/* Animated Ringing Bell Icon */}
-                <motion.div
-                  animate={{ rotate: [-15, 15, -15, 15, 0], scale: [1, 1.15, 1] }}
-                  transition={{ repeat: Infinity, duration: 1.2 }}
-                  className="w-16 h-16 mx-auto rounded-2xl bg-gradient-to-br from-emerald-400 to-emerald-600 text-neutral-950 flex items-center justify-center shadow-lg shadow-emerald-500/40"
-                >
-                  <Bell className="w-8 h-8 fill-neutral-950 stroke-[2.5]" />
-                </motion.div>
+                <div className="w-12 h-12 mx-auto rounded-xl bg-emerald-600 text-white flex items-center justify-center">
+                  <Bell className="w-6 h-6" />
+                </div>
 
                 <div>
-                  <span className={`text-[10px] font-extrabold uppercase tracking-widest border px-2.5 py-0.5 rounded-full ${
-                    isDark
-                      ? 'text-emerald-400 bg-emerald-500/10 border-emerald-500/30'
-                      : 'text-emerald-800 bg-emerald-100 border-emerald-300'
-                  }`}>
-                    NOTIFIKASI SAJI RESTO
-                  </span>
-                  <h3 className={`text-lg font-black mt-1.5 font-serif ${isDark ? 'text-white' : 'text-neutral-900'}`}>
-                    Pesanan Anda Siap Disajikan!
+                  <p className={`text-xs font-medium ${isDark ? 'text-emerald-400' : 'text-emerald-700'}`}>
+                    Notifikasi Saji · {showReadyModal.tableNumber}
+                  </p>
+                  <h3 className={`text-xl font-semibold mt-1 font-serif ${isDark ? 'text-white' : 'text-neutral-900'}`}>
+                    Pesanan Anda Siap Disajikan
                   </h3>
-                  <p className={`text-xs mt-1 ${isDark ? 'text-neutral-300' : 'text-neutral-600'}`}>
-                    Hidangan untuk <strong className={`font-bold ${isDark ? 'text-amber-300' : 'text-amber-700'}`}>{showReadyModal.tableNumber}</strong> ({showReadyModal.orderNumber}) telah selesai dimasak oleh Koki.
+                  <p className={`text-xs mt-1.5 leading-relaxed ${isDark ? 'text-neutral-300' : 'text-neutral-600'}`}>
+                    Hidangan untuk <strong className={`font-semibold ${isDark ? 'text-amber-400' : 'text-amber-700'}`}>{showReadyModal.tableNumber}</strong> ({showReadyModal.orderNumber}) telah selesai dimasak.
                   </p>
                 </div>
 
-                <div className={`p-3 border rounded-2xl text-left space-y-1.5 text-xs ${
-                  isDark ? 'bg-neutral-950/70 border-emerald-500/30' : 'bg-emerald-50 border-emerald-200'
+                <div className={`p-3 border rounded-xl text-left space-y-1 text-xs ${
+                  isDark ? 'bg-neutral-950/70 border-neutral-800' : 'bg-neutral-50 border-neutral-200'
                 }`}>
-                  <div className={`flex items-center gap-2 font-bold ${isDark ? 'text-emerald-300' : 'text-emerald-800'}`}>
-                    <UtensilsCrossed className={`w-4 h-4 shrink-0 ${isDark ? 'text-emerald-400' : 'text-emerald-600'}`} />
-                    <span>Pelayan Sedang Mengantar Makanan</span>
+                  <div className={`flex items-center gap-2 font-semibold ${isDark ? 'text-emerald-400' : 'text-emerald-800'}`}>
+                    <UtensilsCrossed className="w-4 h-4 shrink-0" />
+                    <span>Pelayan sedang mengantar makanan</span>
                   </div>
-                  <p className={`text-[11px] leading-relaxed ${isDark ? 'text-neutral-400' : 'text-emerald-900/80'}`}>
-                    Pelayan kami sedang membawa nampan berisi masakan menuju meja Anda. Cocokkan nomor meja pada kertas tiket nampan saat pesanan tiba.
+                  <p className={`text-[11px] leading-relaxed ${isDark ? 'text-neutral-400' : 'text-neutral-600'}`}>
+                    Cocokkan nomor meja pada tiket nampan saat pesanan tiba di meja Anda.
                   </p>
                 </div>
 
@@ -2903,9 +2908,9 @@ export default function App() {
                   <button
                     type="button"
                     onClick={() => setShowReadyModal(null)}
-                    className="w-full py-2.5 bg-gradient-to-r from-emerald-500 to-emerald-400 hover:from-emerald-400 hover:to-emerald-300 text-neutral-950 font-black text-xs rounded-xl shadow-lg shadow-emerald-500/25 transition-all cursor-pointer"
+                    className="w-full py-2.5 bg-emerald-600 hover:bg-emerald-500 text-white font-semibold text-xs rounded-xl transition-colors cursor-pointer"
                   >
-                    Siap Menyambut Pelayan!
+                    Mengerti, Terima Kasih
                   </button>
 
                   <button
@@ -3083,9 +3088,9 @@ export default function App() {
 
                     <button
                       type="submit"
-                      className="w-full py-2.5 bg-gradient-to-r from-amber-500 to-amber-400 hover:from-amber-400 hover:to-amber-300 text-neutral-950 font-black text-xs rounded-xl shadow-md transition-all active:scale-95"
+                      className="w-full py-2.5 bg-amber-500 hover:bg-amber-400 text-neutral-950 font-semibold text-xs rounded-xl transition-colors active:scale-[0.99] cursor-pointer"
                     >
-                      Kirim Penilaian & Ulasan
+                      Kirim Penilaian &amp; Ulasan
                     </button>
                   </form>
                 )}

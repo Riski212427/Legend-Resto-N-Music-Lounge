@@ -110,22 +110,22 @@ export const CustomerProfileModal: React.FC<CustomerProfileModalProps> = ({
             <BrandLogo size="sm" />
           </div>
 
-          {/* Header Badge */}
+          {/* Header */}
           <div className="flex items-center gap-3">
-            <div className="w-11 h-11 rounded-2xl bg-gradient-to-br from-amber-400 to-amber-600 text-neutral-950 flex items-center justify-center font-bold shadow-md shadow-amber-500/20 shrink-0">
+            <div className={`w-10 h-10 rounded-xl border flex items-center justify-center shrink-0 ${
+              isDark ? 'bg-amber-500/15 border-amber-500/30 text-amber-400' : 'bg-amber-50 border-amber-200 text-amber-700'
+            }`}>
               <QrCode className="w-5 h-5" />
             </div>
             <div className="min-w-0 flex-1">
-              <div className={`flex items-center gap-1.5 text-[11px] font-extrabold uppercase tracking-wider ${
-                isDark ? 'text-amber-500' : 'text-amber-700'
+              <div className={`flex items-center gap-1.5 text-xs font-medium ${
+                isDark ? 'text-emerald-400' : 'text-emerald-700'
               }`}>
-                <CheckCircle2 className={`w-3.5 h-3.5 ${isDark ? 'text-emerald-400' : 'text-emerald-600'}`} />
-                <span>Meja Terdeteksi · Siap Pesan</span>
+                <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                <span>Meja terdeteksi · Siap pesan</span>
               </div>
-              <h3 className={`text-base font-bold font-serif ${
-                isDark
-                  ? 'text-transparent bg-clip-text bg-gradient-to-r from-amber-200 via-amber-400 to-amber-200'
-                  : 'text-amber-900'
+              <h3 className={`text-lg font-semibold font-serif tracking-tight ${
+                isDark ? 'text-neutral-50' : 'text-neutral-900'
               }`}>
                 Lengkapi Identitas Pemesan
               </h3>
@@ -355,11 +355,11 @@ export const CustomerProfileModal: React.FC<CustomerProfileModalProps> = ({
             <div className="pt-1 flex gap-2">
               <button
                 type="submit"
-                className="w-full py-3 bg-gradient-to-r from-amber-500 via-amber-400 to-amber-500 hover:from-amber-400 hover:to-amber-300 text-neutral-950 font-bold text-xs uppercase tracking-wide rounded-xl shadow-lg shadow-amber-500/25 active:scale-[0.99] transition-all flex items-center justify-center gap-2 cursor-pointer"
+                className="w-full py-2.5 px-4 bg-amber-500 hover:bg-amber-400 text-neutral-950 font-semibold text-xs rounded-xl active:scale-[0.99] transition-colors duration-150 flex items-center justify-center gap-2 cursor-pointer"
               >
-                <Receipt className="w-4 h-4 stroke-[2.5]" />
+                <Receipt className="w-4 h-4 stroke-[2]" />
                 <span>Simpan &amp; Lanjut Pilih Menu</span>
-                <ArrowRight className="w-4 h-4 stroke-[2.5]" />
+                <ArrowRight className="w-4 h-4 stroke-[2]" />
               </button>
             </div>
           </form>

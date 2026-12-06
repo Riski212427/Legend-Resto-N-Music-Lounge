@@ -1,7 +1,5 @@
 import React, { useState } from 'react';
 import {
-  Crown,
-  Receipt,
   ArrowLeft,
   AlertCircle,
   Loader2,
@@ -134,64 +132,27 @@ export const StaffLoginScreen: React.FC<StaffLoginScreenProps> = ({
 
   return (
     <div
-      className={`min-h-screen flex items-center justify-center p-4 selection:bg-amber-500 selection:text-neutral-950 font-sans relative overflow-hidden ${
-        isDark ? 'bg-neutral-950 text-neutral-100' : 'bg-neutral-100 text-neutral-900'
+      className={`min-h-screen flex items-center justify-center p-4 selection:bg-amber-500 selection:text-neutral-950 font-sans ${
+        isDark ? 'bg-[#0B0B0D] text-neutral-100' : 'bg-[#F6F6F4] text-neutral-900'
       }`}
     >
-      {/* Background ambient lighting */}
       <div
-        className={`absolute top-1/4 left-1/2 -translate-x-1/2 w-96 h-96 rounded-full blur-3xl pointer-events-none ${
-          isDark ? 'bg-amber-500/10' : 'bg-amber-400/20'
-        }`}
-      />
-
-      <div
-        className={`w-full max-w-md border rounded-3xl p-6 sm:p-8 shadow-2xl space-y-5 relative z-10 ${
-          isDark ? 'bg-neutral-900 border-amber-500/30' : 'bg-white border-amber-200'
+        className={`w-full max-w-md border rounded-2xl p-6 sm:p-8 space-y-6 ${
+          isDark ? 'bg-neutral-900 border-neutral-800' : 'bg-white border-neutral-200 shadow-xs'
         }`}
       >
         {/* Resto Branding Header */}
-        <div className="text-center space-y-2">
+        <div className={`text-center space-y-2.5 pb-5 border-b ${isDark ? 'border-neutral-800' : 'border-neutral-200'}`}>
           <div className="flex justify-center">
-            <BrandLogo size="lg" className="shadow-lg" />
+            <BrandLogo size="lg" />
           </div>
-          <p className={`text-xs ${isDark ? 'text-neutral-400' : 'text-neutral-600'}`}>
-            Portal Masuk Kasir & Manajemen Restoran
-          </p>
-        </div>
-
-        {/* Role Overview Cards */}
-        <div className="grid grid-cols-2 gap-2.5">
-          <div
-            className={`p-3 rounded-2xl border ${
-              isDark
-                ? 'bg-neutral-800/70 border-amber-500/30 text-amber-300'
-                : 'bg-amber-50 border-amber-300 text-amber-900'
-            }`}
-          >
-            <div className="flex items-center gap-1.5 mb-1">
-              <Crown className="w-4 h-4 text-amber-500" />
-              <span className="text-xs font-extrabold">Super Admin</span>
-            </div>
-            <p className={`text-[10px] leading-snug ${isDark ? 'text-neutral-400' : 'text-neutral-600'}`}>
-              Laporan, CRUD menu, QR meja & buat akun kasir.
-            </p>
-          </div>
-
-          <div
-            className={`p-3 rounded-2xl border ${
-              isDark
-                ? 'bg-neutral-800/70 border-neutral-700 text-neutral-200'
-                : 'bg-neutral-50 border-neutral-200 text-neutral-800'
-            }`}
-          >
-            <div className="flex items-center gap-1.5 mb-1">
-              <Receipt className="w-4 h-4 text-amber-500" />
-              <span className="text-xs font-extrabold">Kasir & Dapur</span>
-            </div>
-            <p className={`text-[10px] leading-snug ${isDark ? 'text-neutral-400' : 'text-neutral-600'}`}>
-              Antrean KDS real-time, bayar & kirim struk WA/Email.
-            </p>
+          <h1 className={`text-xl font-serif font-semibold tracking-tight ${isDark ? 'text-neutral-100' : 'text-neutral-900'}`}>
+            Portal Staf &amp; Manajemen
+          </h1>
+          <div className={`flex items-center justify-center gap-2 text-xs ${isDark ? 'text-neutral-400' : 'text-neutral-500'}`}>
+            <span>Super Admin</span>
+            <span aria-hidden="true">·</span>
+            <span>Kasir &amp; Dapur</span>
           </div>
         </div>
 
@@ -277,7 +238,7 @@ export const StaffLoginScreen: React.FC<StaffLoginScreenProps> = ({
           <button
             type="submit"
             disabled={isBusy}
-            className="w-full py-3 px-4 bg-gradient-to-r from-amber-500 via-amber-400 to-amber-500 hover:from-amber-400 hover:to-amber-300 text-neutral-950 font-black text-sm rounded-2xl shadow-lg shadow-amber-500/20 flex items-center justify-center gap-2 transition-all active:scale-95 cursor-pointer disabled:opacity-60"
+            className="w-full py-2.5 px-4 bg-amber-500 hover:bg-amber-400 text-neutral-950 font-semibold text-sm rounded-xl flex items-center justify-center gap-2 transition-colors duration-150 active:scale-[0.99] cursor-pointer disabled:opacity-60"
           >
             {isLoadingPassword ? (
               <>
