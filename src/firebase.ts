@@ -26,10 +26,10 @@ googleProvider.setCustomParameters({
   prompt: 'select_account',
 });
 
-export const BOOTSTRAP_SUPERADMIN_EMAIL = 'legendrestoadmin@gmail.com';
+export const BOOTSTRAP_SUPERADMIN_EMAIL = 'legendrestonmusiclounge@gmail.com';
 export const BOOTSTRAP_SUPERADMIN_EMAILS = [
-  'legendrestoadmin@gmail.com',
   'legendrestonmusiclounge@gmail.com',
+  'legendrestoadmin@gmail.com',
   'riskiromdoni24@gmail.com',
 ] as const;
 
