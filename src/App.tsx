@@ -2506,7 +2506,7 @@ export default function App() {
                             </>
                           ) : effectiveStatus === 'not_configured' ? (
                             <>
-                              Struk untuk <strong>{lastOrder.customerEmail}</strong> siap dicetak/disimpan. (Integrasi Google Apps Script belum dipasang di Super Admin).
+                              Struk untuk <strong>{lastOrder.customerEmail}</strong> siap dicetak/disimpan. (Endpoint email SMTP/Brevo belum dipasang di Super Admin).
                             </>
                           ) : (
                             <>{emailDeliveryMessage}</>

@@ -408,7 +408,7 @@ export const CashierPOS: React.FC<CashierPOSProps> = ({
         }
         return msg;
       } else if (res.status === 'not_configured') {
-        const msg = 'Email Apps Script belum diatur di Super Admin';
+        const msg = 'Endpoint email SMTP/Brevo belum diatur di Super Admin';
         if (forceResend || !order.customerWhatsapp) {
           showPosToast(`${reasonPrefix ? `${reasonPrefix} ` : ''}${msg}.`);
         }

@@ -71,7 +71,7 @@ export const CustomerReceiptModal: React.FC<CustomerReceiptModalProps> = ({
     } else if (initialEmailStatus === 'not_configured') {
       setEmailFeedback({
         type: 'warning',
-        text: initialEmailMessage || 'URL Google Apps Script belum terpasang.',
+        text: initialEmailMessage || 'Endpoint email SMTP/Brevo VPS belum terpasang.',
       });
     } else {
       setEmailFeedback({ type: null, text: '' });

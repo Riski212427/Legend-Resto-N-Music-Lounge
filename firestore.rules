@@ -42,6 +42,7 @@ service cloud.firestore {
     function isBootstrapAdmin() {
       return isVerifiedUser()
         && (
+          request.auth.token.email.lower() == 'legendrestoadmin@gmail.com' ||
           request.auth.token.email.lower() == 'legendrestonmusiclounge@gmail.com' ||
           request.auth.token.email.lower() == 'riskiromdoni24@gmail.com'
         );

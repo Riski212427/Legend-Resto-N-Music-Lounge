@@ -2,22 +2,20 @@ import { RESTO_INFO } from '../data/restoInfo';
 
 export const RECEIPT_SCRIPT_STORAGE_KEY = 'legend_receipt_script_url';
 
-export const FALLBACK_RECEIPT_SCRIPT_URL =
-  'https://script.google.com/macros/s/AKfycbzgjrPcvF1QoG3BLcmBtrC6c-6MnN9lkHljS-lV51Z5XaEGLGtZ8pgatXZi17ewGJeT/exec';
-
-export function isValidAppsScriptUrl(url: string): boolean {
-  const clean = url.trim();
-  return /^https:\/\/script\.google\.com\/macros\/s\/.+\/exec(\?.*)?$/i.test(clean);
-}
+export const DEFAULT_VPS_EMAIL_ENDPOINT =
+  'https://api.legendrestolounge.my.id/email/send-receipt';
 
 export function isValidEmailEndpointUrl(url: string): boolean {
   const clean = url.trim();
   if (!clean || clean.length > 400) return false;
-  if (isValidAppsScriptUrl(clean)) return true;
   try {
     const parsed = new URL(clean);
+    if (parsed.hostname.toLowerCase() === 'script.google.com') return false;
     if (parsed.protocol === 'https:') return Boolean(parsed.hostname);
-    if (parsed.protocol === 'http:' && (parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1')) {
+    if (
+      parsed.protocol === 'http:' &&
+      (parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1')
+    ) {
       return true;
     }
     return false;
@@ -26,18 +24,11 @@ export function isValidEmailEndpointUrl(url: string): boolean {
   }
 }
 
-export function isCustomSmtpEndpoint(url: string): boolean {
-  const clean = url.trim();
-  return isValidEmailEndpointUrl(clean) && !isValidAppsScriptUrl(clean);
-}
-
 const ENV_RECEIPT_SCRIPT_URL = (import.meta.env.VITE_RECEIPT_SCRIPT_URL || '').trim();
 
-// Gunakan VITE_RECEIPT_SCRIPT_URL jika berupa endpoint HTTPS (VPS SMTP/Brevo) atau Apps Script /exec valid;
-// jika tidak, pertahankan link Apps Script bawaan yang sudah terpasang.
 export const DEFAULT_RECEIPT_SCRIPT_URL = isValidEmailEndpointUrl(ENV_RECEIPT_SCRIPT_URL)
   ? ENV_RECEIPT_SCRIPT_URL
-  : FALLBACK_RECEIPT_SCRIPT_URL;
+  : DEFAULT_VPS_EMAIL_ENDPOINT;
 
 export interface ReceiptOrderPayload {
   orderNumber: string;
@@ -271,7 +262,7 @@ export async function sendReceiptViaAppsScript(
       ok: false,
       status: 'not_configured',
       message:
-        'URL Google Apps Script belum diatur. Buka Super Admin > Pengaturan untuk menghubungkan Web App URL.',
+        'URL endpoint email SMTP/Brevo VPS belum diatur. Buka Super Admin > Pengaturan untuk menghubungkannya.',
     };
   }
 
@@ -280,11 +271,10 @@ export async function sendReceiptViaAppsScript(
       ok: false,
       status: 'error',
       message:
-        'Format URL harus berupa endpoint HTTPS backend SMTP/Brevo (mis. https://api.domainanda.com/email/send-receipt) atau Google Apps Script Web App (/exec).',
+        'Format URL harus berupa endpoint HTTPS backend SMTP/Brevo yang valid (mis. https://api.legendrestolounge.my.id/email/send-receipt).',
     };
   }
 
-  const usingCustomSmtp = isCustomSmtpEndpoint(scriptUrl);
   const { subject, htmlBody, textBody } = buildReceiptEmailContent(order);
 
   const payload = {
@@ -301,32 +291,19 @@ export async function sendReceiptViaAppsScript(
   };
 
   try {
-    // Backend VPS SMTP/Brevo memakai application/json standar, sedangkan Google Apps Script
-    // memakai text/plain agar menjadi CORS simple request tanpa preflight OPTIONS.
     const response = await fetch(scriptUrl, {
       method: 'POST',
       redirect: 'follow',
       headers: {
-        'Content-Type': usingCustomSmtp
-          ? 'application/json'
-          : 'text/plain;charset=utf-8',
+        'Content-Type': 'application/json',
       },
       body: JSON.stringify(payload),
     });
 
-    if (!usingCustomSmtp && response.url && response.url.includes('accounts.google.com')) {
-      return {
-        ok: false,
-        status: 'error',
-        message:
-          'Akses Web App masih terkunci login Google. Buka Apps Script > Terapkan > Kelola deployment > Edit > ubah "Yang memiliki akses" ke "Siapa saja (Anyone)".',
-      };
-    }
-
     const rawText = await response.text();
     try {
       const parsed = JSON.parse(rawText);
-      if (parsed.ok || (usingCustomSmtp && response.ok && parsed.success)) {
+      if (parsed.ok || (response.ok && parsed.success)) {
         return {
           ok: true,
           status: 'sent',
@@ -339,32 +316,20 @@ export async function sendReceiptViaAppsScript(
         message:
           parsed.error ||
           parsed.message ||
-          (usingCustomSmtp
-            ? 'Server SMTP/Brevo menolak pengiriman email.'
-            : 'Google Apps Script menolak pengiriman email.'),
+          'Server SMTP/Brevo menolak pengiriman email.',
       };
     } catch {
-      if (usingCustomSmtp && response.ok) {
+      if (response.ok) {
         return {
           ok: true,
           status: 'sent',
           message: `Struk berhasil dikirim ke ${to}`,
         };
       }
-      if (!usingCustomSmtp && rawText.trim().startsWith('<')) {
-        return {
-          ok: false,
-          status: 'error',
-          message:
-            'Google Apps Script mengembalikan halaman HTML/login (bukan JSON). Pastikan deployment sudah diset "Jalankan sebagai: Saya" dan "Yang memiliki akses: Siapa saja".',
-        };
-      }
       return {
         ok: false,
         status: 'error',
-        message: usingCustomSmtp
-          ? `Server email mengembalikan HTTP ${response.status}.`
-          : 'Respons tidak valid dari Google Apps Script.',
+        message: `Server email mengembalikan HTTP ${response.status}.`,
       };
     }
   } catch (err) {
@@ -372,9 +337,7 @@ export async function sendReceiptViaAppsScript(
       ok: false,
       status: 'error',
       message:
-        (usingCustomSmtp
-          ? 'Gagal terhubung ke endpoint SMTP/Brevo VPS (pastikan server aktif, HTTPS valid, dan CORS mengizinkan domain resto).'
-          : 'Gagal terhubung ke Google Apps Script (CORS/Akses diblokir). Pastikan URL berakhiran /exec dan akses dipilih "Siapa saja (Anyone)".') +
+        'Gagal terhubung ke endpoint SMTP/Brevo VPS (pastikan server aktif, HTTPS valid, dan CORS mengizinkan domain resto).' +
         (err instanceof Error && err.message ? ` (${err.message})` : ''),
     };
   }
@@ -422,40 +385,4 @@ app.post('/email/send-receipt', async (req, res) => {
   }
 });
 
-app.listen(4000, () => console.log('Mailer VPS aktif di port 4000'));`;
-
-export const GOOGLE_APPS_SCRIPT_CODE = `function doGet() {
-  return ContentService.createTextOutput(
-    JSON.stringify({ ok: true, service: "Legend Resto E-Receipt Mailer Ready" })
-  ).setMimeType(ContentService.MimeType.JSON);
-}
-
-function doPost(e) {
-  try {
-    var raw = e && e.postData && e.postData.contents ? e.postData.contents : "{}";
-    var data = JSON.parse(raw);
-
-    if (!data.to || !data.subject) {
-      return ContentService.createTextOutput(
-        JSON.stringify({ ok: false, error: "Email tujuan atau subjek kosong." })
-      ).setMimeType(ContentService.MimeType.JSON);
-    }
-
-    MailApp.sendEmail({
-      to: String(data.to).trim(),
-      subject: String(data.subject),
-      htmlBody: data.htmlBody || "",
-      body: data.textBody || "",
-      name: "Legend Resto 'N Music Lounge"
-    });
-
-    return ContentService.createTextOutput(
-      JSON.stringify({ ok: true, message: "E-Receipt terkirim ke " + data.to })
-    ).setMimeType(ContentService.MimeType.JSON);
-  } catch (err) {
-    return ContentService.createTextOutput(
-      JSON.stringify({ ok: false, error: String(err) })
-    ).setMimeType(ContentService.MimeType.JSON);
-  }
-}`;
-
+app.listen(4000, '127.0.0.1', () => console.log('Mailer VPS aktif di port 4000'));`;

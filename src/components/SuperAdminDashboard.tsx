@@ -85,10 +85,8 @@ import {
   getReceiptScriptUrl,
   saveReceiptScriptUrl,
   isValidEmailEndpointUrl,
-  isCustomSmtpEndpoint,
   sendReceiptViaAppsScript,
   VPS_SMTP_BREVO_HANDLER_CODE,
-  GOOGLE_APPS_SCRIPT_CODE
 } from '../utils/emailReceipt';
 import { recordReceiptUsageEvent } from '../utils/usageMonitor';
 import { downloadStaticQrisPng } from '../utils/qrisDownload';
@@ -134,7 +132,7 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
   const [isLoadingReportOrders, setIsLoadingReportOrders] = useState(false);
   const reportFetchCacheRef = useRef<Map<string, StoreOrder[]>>(new Map());
 
-  // Google Apps Script E-Receipt Config State
+  // E-Receipt SMTP / Brevo VPS Config State
   const [receiptScriptUrl, setReceiptScriptUrl] = useState(() => getReceiptScriptUrl());
   const [receiptScriptSaved, setReceiptScriptSaved] = useState(false);
   const [testReceiptEmail, setTestReceiptEmail] = useState('');
@@ -145,8 +143,6 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
   } | null>(null);
   const [copiedScriptCode, setCopiedScriptCode] = useState(false);
   const [showScriptGuide, setShowScriptGuide] = useState(false);
-
-  const [emailGuideTab, setEmailGuideTab] = useState<'smtp' | 'apps_script'>('smtp');
 
   // Collapsible sections in Tab Pengaturan
   type SettingsSectionKey = 'qris' | 'email' | 'staff';
@@ -2540,7 +2536,7 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
                         Struk Email (SMTP Domain / Brevo VPS)
                       </div>
                       <p className={`text-[11px] truncate ${isDark ? 'text-neutral-400' : 'text-neutral-600'}`}>
-                        Kirim e-receipt otomatis via endpoint SMTP/Brevo VPS (atau cadangan Apps Script)
+                        Kirim e-receipt otomatis via endpoint SMTP / Brevo di VPS
                       </p>
                     </div>
                   </div>
@@ -2556,10 +2552,8 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
                           : 'text-amber-900 bg-amber-100 border-amber-300'
                       }`}
                     >
-                      {isCustomSmtpEndpoint(receiptScriptUrl)
-                        ? 'SMTP / Brevo VPS'
-                        : isValidEmailEndpointUrl(receiptScriptUrl)
-                        ? 'Apps Script Aktif'
+                      {isValidEmailEndpointUrl(receiptScriptUrl)
+                        ? 'Aktif (VPS)'
                         : 'Belum Diatur'}
                     </span>
                     <ChevronDown
@@ -2582,12 +2576,12 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
                       <div className={`px-4 pb-4 pt-3 border-t space-y-3 ${isDark ? 'border-neutral-700/60' : 'border-neutral-200'}`}>
 
                 <p className={`text-xs leading-relaxed ${isDark ? 'text-neutral-400' : 'text-neutral-600'}`}>
-                  Hubungkan ke endpoint <strong>SMTP Domain Sendiri</strong> atau <strong>Brevo</strong> (gratis 300 email/hari) yang berjalan di backend VPS Anda agar kredensial SMTP aman di server. URL Google Apps Script (<code>/exec</code>) juga tetap didukung sebagai cadangan.
+                  Hubungkan ke endpoint <strong>SMTP Domain Sendiri</strong> atau <strong>Brevo</strong> (gratis 300 email/hari) yang berjalan di backend VPS Anda agar kredensial SMTP tetap aman di server.
                 </p>
 
                 <div className="space-y-2">
                   <label className={`text-[11px] font-semibold block ${isDark ? 'text-neutral-400' : 'text-neutral-700'}`}>
-                    URL Endpoint Email (SMTP/Brevo VPS atau Apps Script):
+                    URL Endpoint Email (SMTP / Brevo VPS):
                   </label>
                   <div className="flex flex-col sm:flex-row gap-2">
                     <input
@@ -2597,7 +2591,7 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
                         setReceiptScriptUrl(e.target.value);
                         setReceiptScriptSaved(false);
                       }}
-                      placeholder="https://api.domainanda.com/email/send-receipt"
+                      placeholder="https://api.legendrestolounge.my.id/email/send-receipt"
                       className={`flex-1 px-3 py-2 border rounded-xl text-xs font-mono focus:outline-none focus:border-amber-500 ${
                         isDark
                           ? 'bg-neutral-900 border-neutral-700 text-neutral-100 placeholder:text-neutral-600'
@@ -2611,7 +2605,7 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
                         if (clean && !isValidEmailEndpointUrl(clean)) {
                           setTestReceiptFeedback({
                             type: 'error',
-                            text: 'Format URL harus berupa endpoint HTTPS valid (mis. https://api.domainanda.com/email/send-receipt) atau Google Apps Script (/exec).',
+                            text: 'Format URL harus berupa endpoint HTTPS backend VPS yang valid (mis. https://api.legendrestolounge.my.id/email/send-receipt).',
                           });
                           return;
                         }
@@ -2675,7 +2669,7 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
                           total: 100000,
                           time: '19:30 WIB',
                           paymentMethod: 'QRIS Online',
-                          notes: 'Tes pengiriman struk via Google Apps Script',
+                          notes: 'Tes pengiriman struk via SMTP / Brevo VPS',
                         };
                         const res = await sendReceiptViaAppsScript(sampleOrder, receiptScriptUrl);
                         void recordReceiptUsageEvent(res.ok ? 'email_sent' : 'email_failed');
@@ -2752,75 +2746,26 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
                           : 'bg-white border-neutral-300 text-neutral-700'
                       }`}
                     >
-                      <div className="flex items-center gap-1.5">
-                        <button
-                          type="button"
-                          onClick={() => setEmailGuideTab('smtp')}
-                          className={`px-2.5 py-1 rounded-lg text-[10px] font-bold border cursor-pointer transition-colors ${
-                            emailGuideTab === 'smtp'
-                              ? 'bg-amber-500 text-neutral-950 border-amber-400'
-                              : isDark
-                              ? 'bg-neutral-900 text-neutral-400 border-neutral-800 hover:text-neutral-200'
-                              : 'bg-neutral-100 text-neutral-600 border-neutral-300'
-                          }`}
-                        >
-                          SMTP Domain / Brevo (VPS)
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setEmailGuideTab('apps_script')}
-                          className={`px-2.5 py-1 rounded-lg text-[10px] font-bold border cursor-pointer transition-colors ${
-                            emailGuideTab === 'apps_script'
-                              ? 'bg-amber-500 text-neutral-950 border-amber-400'
-                              : isDark
-                              ? 'bg-neutral-900 text-neutral-400 border-neutral-800 hover:text-neutral-200'
-                              : 'bg-neutral-100 text-neutral-600 border-neutral-300'
-                          }`}
-                        >
-                          Cadangan: Apps Script (Gmail)
-                        </button>
-                      </div>
-
-                      {emailGuideTab === 'smtp' ? (
-                        <ol className="list-decimal list-inside space-y-1 leading-relaxed">
-                          <li>
-                            Siapkan kredensial <strong>SMTP domain sendiri</strong> atau akun <strong>Brevo</strong> gratis (<code>smtp-relay.brevo.com</code>, port <code>587</code>, kuota 300 email/hari gratis).
-                          </li>
-                          <li>
-                            Jalankan endpoint Node.js di bawah pada <strong>VPS Anda</strong> dan simpan <code>SMTP_HOST</code>, <code>SMTP_USER</code>, <code>SMTP_PASS</code> di file <code>.env</code> server (jangan disimpan di frontend).
-                          </li>
-                          <li>
-                            Pasang HTTPS (Cloudflare / Let&apos;s Encrypt) untuk subdomain API, lalu tempel URL <code>https://api.domainanda.com/email/send-receipt</code> pada kolom di atas dan klik <strong>Simpan URL</strong>.
-                          </li>
-                        </ol>
-                      ) : (
-                        <ol className="list-decimal list-inside space-y-1 leading-relaxed">
-                          <li>
-                            Buka <strong>script.google.com</strong> (login dengan akun Gmail resto) lalu klik <strong>New project</strong>.
-                          </li>
-                          <li>
-                            Tempel kode <code>Kode.gs</code> di bawah dan tekan <strong>Save</strong>.
-                          </li>
-                          <li>
-                            Klik <strong>Deploy</strong> &gt; <strong>New deployment</strong> &gt; <strong>Web app</strong> &gt; <strong>Execute as: Me</strong> &gt; <strong>Who has access: Anyone</strong>.
-                          </li>
-                          <li>
-                            Salin <strong>Web app URL</strong> (<code>/exec</code>) dan tempel ke kolom di atas (limit Gmail gratis 100 email/hari).
-                          </li>
-                        </ol>
-                      )}
+                      <ol className="list-decimal list-inside space-y-1 leading-relaxed">
+                        <li>
+                          Siapkan kredensial <strong>SMTP domain sendiri</strong> atau akun <strong>Brevo</strong> gratis (<code>smtp-relay.brevo.com</code>, port <code>587</code>, kuota 300 email/hari gratis).
+                        </li>
+                        <li>
+                          Jalankan endpoint Node.js di bawah pada <strong>VPS Anda</strong> dan simpan <code>SMTP_HOST</code>, <code>SMTP_USER</code>, <code>SMTP_PASS</code> di file <code>.env</code> server (jangan disimpan di frontend).
+                        </li>
+                        <li>
+                          Pasang HTTPS (Caddy / Cloudflare / Let&apos;s Encrypt) untuk subdomain API, lalu tempel URL <code>https://api.legendrestolounge.my.id/email/send-receipt</code> pada kolom di atas dan klik <strong>Simpan URL</strong>.
+                        </li>
+                      </ol>
 
                       <div className="flex items-center justify-between pt-1">
                         <span className="font-mono text-[10px] text-neutral-500">
-                          {emailGuideTab === 'smtp' ? 'mailer-server.js (Node.js)' : 'Kode.gs'}
+                          server.js (Node.js)
                         </span>
                         <button
                           type="button"
                           onClick={async () => {
-                            const snippet =
-                              emailGuideTab === 'smtp'
-                                ? VPS_SMTP_BREVO_HANDLER_CODE
-                                : GOOGLE_APPS_SCRIPT_CODE;
+                            const snippet = VPS_SMTP_BREVO_HANDLER_CODE;
                             try {
                               if (navigator.clipboard?.writeText) {
                                 await navigator.clipboard.writeText(snippet);
@@ -2860,7 +2805,7 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
                           ? 'bg-neutral-900 border-neutral-800 text-amber-200/90'
                           : 'bg-neutral-100 border-neutral-300 text-neutral-800'
                       }`}>
-                        {emailGuideTab === 'smtp' ? VPS_SMTP_BREVO_HANDLER_CODE : GOOGLE_APPS_SCRIPT_CODE}
+                        {VPS_SMTP_BREVO_HANDLER_CODE}
                       </pre>
                     </div>
                   )}
