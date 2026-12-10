@@ -9,10 +9,16 @@ import {
 } from 'firebase/firestore';
 import { auth, db, handleFirestoreError, OperationType } from '../firebase';
 import { WhatsappCloudConfig } from './whatsappReceipt';
+import {
+  AccessSecurityConfig,
+  DEFAULT_ACCESS_SECURITY,
+  normalizeAccessSecurityConfig,
+} from './tableAccessSecurity';
 
 export interface PublicStoreConfig {
   soldOutItemIds: string[];
   customQrisImage: string | null;
+  accessSecurity: AccessSecurityConfig;
 }
 
 const PUBLIC_CONFIG_PATH = 'store_config/public';
@@ -22,7 +28,26 @@ const INTEGRATION_PATH = 'integration_settings/receipts';
 const SOLD_OUT_CACHE_KEY = 'legend_sold_out_items';
 const QRIS_CACHE_KEY = 'legend_custom_qris_image';
 const QRIS_VERSION_KEY = 'legend_custom_qris_version';
+const ACCESS_SECURITY_CACHE_KEY = 'legend_access_security_config';
 export const REMOTE_MENU_VERSION_KEY = 'legend_remote_menu_version';
+
+export function readCachedAccessSecurity(): AccessSecurityConfig {
+  try {
+    const raw = localStorage.getItem(ACCESS_SECURITY_CACHE_KEY);
+    if (!raw) return DEFAULT_ACCESS_SECURITY;
+    return normalizeAccessSecurityConfig(JSON.parse(raw));
+  } catch {
+    return DEFAULT_ACCESS_SECURITY;
+  }
+}
+
+function writeCachedAccessSecurity(sec: AccessSecurityConfig) {
+  try {
+    localStorage.setItem(ACCESS_SECURITY_CACHE_KEY, JSON.stringify(sec));
+  } catch {
+    // ignore
+  }
+}
 
 function readCachedQrisImage(): string | null {
   try {
@@ -61,6 +86,7 @@ export function subscribeStoreConfig(
   callback: (config: PublicStoreConfig) => void
 ): () => void {
   let latestSoldOutIds: string[] = [];
+  let latestAccessSecurity: AccessSecurityConfig = readCachedAccessSecurity();
   let activeQrisFetchVersion = -1;
   let isDisposed = false;
 
@@ -90,13 +116,14 @@ export function subscribeStoreConfig(
         callback({
           soldOutItemIds: latestSoldOutIds,
           customQrisImage: fetchedImage,
+          accessSecurity: latestAccessSecurity,
         });
       } else {
-        // Fallback if qris doc does not exist yet
         writeCachedQris(null, targetVersion);
         callback({
           soldOutItemIds: latestSoldOutIds,
           customQrisImage: null,
+          accessSecurity: latestAccessSecurity,
         });
       }
     } catch (error) {
@@ -116,6 +143,10 @@ export function subscribeStoreConfig(
         ? data.soldOutItemIds.filter((id): id is string => typeof id === 'string')
         : [];
       latestSoldOutIds = soldOutItemIds;
+
+      const accessSecurity = normalizeAccessSecurityConfig(data);
+      latestAccessSecurity = accessSecurity;
+      writeCachedAccessSecurity(accessSecurity);
 
       try {
         localStorage.setItem(SOLD_OUT_CACHE_KEY, JSON.stringify(soldOutItemIds));
@@ -151,15 +182,15 @@ export function subscribeStoreConfig(
         const cachedImage = readCachedQrisImage();
 
         if (cachedVersion === remoteQrisVersion) {
-          callback({ soldOutItemIds, customQrisImage: cachedImage });
+          callback({ soldOutItemIds, customQrisImage: cachedImage, accessSecurity });
         } else {
-          callback({ soldOutItemIds, customQrisImage: cachedImage });
+          callback({ soldOutItemIds, customQrisImage: cachedImage, accessSecurity });
           void fetchQrisDocIfNeeded(remoteQrisVersion);
         }
       } else {
         // Legacy fallback before QRIS is migrated into store_config/qris
         writeCachedQris(legacyQrisImage);
-        callback({ soldOutItemIds, customQrisImage: legacyQrisImage });
+        callback({ soldOutItemIds, customQrisImage: legacyQrisImage, accessSecurity });
       }
     },
     (error) => {
@@ -226,6 +257,8 @@ export async function saveCustomQrisToCloud(
         ? prevData.menuVersion
         : undefined;
 
+    const existingSecurity = normalizeAccessSecurityConfig(prevData);
+
     const batch = writeBatch(db);
     batch.set(qrisRef, {
       customQrisImage: customQrisImage ?? null,
@@ -238,6 +271,12 @@ export async function saveCustomQrisToCloud(
       customQrisImage: null,
       ...(existingMenuVersion !== undefined ? { menuVersion: existingMenuVersion } : {}),
       qrisVersion: nextVersion,
+      singleDeviceLockEnabled: existingSecurity.singleDeviceLockEnabled,
+      sessionTtlMinutes: existingSecurity.sessionTtlMinutes,
+      geofenceEnabled: existingSecurity.geofenceEnabled,
+      geofenceLat: existingSecurity.geofenceLat,
+      geofenceLng: existingSecurity.geofenceLng,
+      geofenceRadiusMeters: existingSecurity.geofenceRadiusMeters,
       updatedAt: serverTimestamp(),
       updatedBy: user.uid,
     });
@@ -246,6 +285,40 @@ export async function saveCustomQrisToCloud(
     writeCachedQris(customQrisImage ?? null, nextVersion);
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, QRIS_CONFIG_PATH);
+  }
+}
+
+export async function saveAccessSecurityToCloud(
+  security: AccessSecurityConfig
+): Promise<void> {
+  const user = auth.currentUser;
+  if (!user) return;
+  const clean = normalizeAccessSecurityConfig(security);
+  const publicRef = doc(db, 'store_config', 'public');
+  try {
+    const snap = await getDoc(publicRef);
+    const payload = {
+      singleDeviceLockEnabled: clean.singleDeviceLockEnabled,
+      sessionTtlMinutes: clean.sessionTtlMinutes,
+      geofenceEnabled: clean.geofenceEnabled,
+      geofenceLat: clean.geofenceLat,
+      geofenceLng: clean.geofenceLng,
+      geofenceRadiusMeters: clean.geofenceRadiusMeters,
+      updatedAt: serverTimestamp(),
+      updatedBy: user.uid,
+    };
+    if (snap.exists()) {
+      await updateDoc(publicRef, payload);
+    } else {
+      await setDoc(publicRef, {
+        soldOutItemIds: [],
+        customQrisImage: null,
+        ...payload,
+      });
+    }
+    writeCachedAccessSecurity(clean);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, PUBLIC_CONFIG_PATH);
   }
 }
 

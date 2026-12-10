@@ -31,6 +31,7 @@ import {
   Moon,
   Mail,
   Lock,
+  Unlock,
   Phone,
   Download
 } from 'lucide-react';
@@ -47,6 +48,11 @@ import {
 } from '../utils/whatsappReceipt';
 import { downloadReceiptPdf } from '../utils/receiptPdf';
 import { subscribeIntegrationSettings } from '../utils/storeConfigSync';
+import {
+  releaseTableSessionAsStaff,
+  subscribeAllTableSessions,
+  TableSessionRecord,
+} from '../utils/tableAccessSecurity';
 import {
   canSendEmailReceipt,
   createEmptyMetric,
@@ -139,6 +145,8 @@ export const CashierPOS: React.FC<CashierPOSProps> = ({
   const [todayUsage, setTodayUsage] = useState<UsageMetricSnapshot>(() =>
     createEmptyMetric(getDailyPeriodKey(), 'daily')
   );
+  const [tableSessions, setTableSessions] = useState<Record<string, TableSessionRecord>>({});
+  const [unlockingTable, setUnlockingTable] = useState<string | null>(null);
   const posToastTimerRef = useRef<any>(null);
 
   const showPosToast = (msg: string) => {
@@ -288,14 +296,29 @@ export const CashierPOS: React.FC<CashierPOSProps> = ({
       setTodayUsage(today);
     });
 
+    const unsubTableSessions = subscribeAllTableSessions((sessionsMap) => {
+      setTableSessions(sessionsMap);
+    });
+
     return () => {
       unsubStaffOrders();
       unsubIntegration();
       unsubLimits();
       unsubMetrics();
+      unsubTableSessions();
       if (bannerTimerRef.current) clearTimeout(bannerTimerRef.current);
     };
   }, []);
+
+  const handleUnlockTableSession = async (tbl: string) => {
+    setUnlockingTable(tbl);
+    try {
+      await releaseTableSessionAsStaff(tbl);
+      showPosToast(`Kunci perangkat untuk ${tbl} berhasil dibuka! Tamu baru bisa scan ulang.`);
+    } finally {
+      setUnlockingTable(null);
+    }
+  };
 
   // Filtered orders
   const filteredOrders = useMemo(() => {
@@ -1691,6 +1714,10 @@ export const CashierPOS: React.FC<CashierPOSProps> = ({
                   <span className="w-2.5 h-2.5 rounded-full bg-amber-500" />
                   Ada Tamu
                 </span>
+                <span className={`flex items-center gap-1.5 ${isDark ? 'text-neutral-400' : 'text-neutral-600'}`}>
+                  <Lock className="w-3 h-3 text-amber-500" />
+                  Terkunci 1 HP
+                </span>
               </div>
             </div>
 
@@ -1702,32 +1729,54 @@ export const CashierPOS: React.FC<CashierPOSProps> = ({
                 );
                 const isOccupied = tableOrders.length > 0;
                 const totalBill = tableOrders.reduce((sum, o) => sum + o.total, 0);
+                const tableSess = tableSessions[tbl];
+                const isDeviceLocked =
+                  Boolean(tableSess?.active) && Number(tableSess?.expiresAtMs || 0) > Date.now();
 
                 return (
                   <div
                     key={tbl}
-                    className={`p-4 rounded-2xl border transition-all flex flex-col justify-between h-36 ${
+                    className={`p-4 rounded-2xl border transition-all flex flex-col justify-between min-h-[156px] ${
                       isOccupied
                         ? isDark
                           ? 'bg-amber-500/10 border-amber-500/50 shadow-md shadow-amber-500/10'
                           : 'bg-amber-50 border-amber-400 shadow-md shadow-amber-500/10'
+                        : isDeviceLocked
+                        ? isDark
+                          ? 'bg-amber-500/5 border-amber-500/30'
+                          : 'bg-amber-50/50 border-amber-300'
                         : isDark
                         ? 'bg-neutral-800/40 border-neutral-800 hover:border-neutral-700'
                         : 'bg-neutral-50 border-neutral-200 hover:border-neutral-300'
                     }`}
                   >
-                    <div className="flex justify-between items-start">
+                    <div className="flex justify-between items-start gap-1.5">
                       <span className={`text-sm font-black font-mono ${isDark ? 'text-neutral-100' : 'text-neutral-900'}`}>
                         {tbl}
                       </span>
-                      <span
-                        className={`w-2.5 h-2.5 rounded-full mt-1 ${
-                          isOccupied ? 'bg-amber-500 animate-ping' : 'bg-emerald-500'
-                        }`}
-                      />
+                      <div className="flex items-center gap-1.5">
+                        {isDeviceLocked && (
+                          <span
+                            title="Meja sedang dikunci oleh 1 perangkat aktif"
+                            className={`px-1.5 py-0.5 rounded text-[9px] font-bold border flex items-center gap-1 ${
+                              isDark
+                                ? 'bg-amber-500/15 border-amber-500/30 text-amber-300'
+                                : 'bg-amber-100 border-amber-300 text-amber-800'
+                            }`}
+                          >
+                            <Lock className="w-2.5 h-2.5" />
+                            <span>1 HP</span>
+                          </span>
+                        )}
+                        <span
+                          className={`w-2.5 h-2.5 rounded-full ${
+                            isOccupied ? 'bg-amber-500' : isDeviceLocked ? 'bg-amber-400' : 'bg-emerald-500'
+                          }`}
+                        />
+                      </div>
                     </div>
 
-                    <div>
+                    <div className="my-1.5">
                       {isOccupied ? (
                         <div className="space-y-1">
                           <span className={`text-[11px] font-bold block truncate ${isDark ? 'text-amber-300' : 'text-amber-900'}`}>
@@ -1750,6 +1799,10 @@ export const CashierPOS: React.FC<CashierPOSProps> = ({
                             </span>
                           )}
                         </div>
+                      ) : isDeviceLocked ? (
+                        <span className={`text-[11px] font-semibold block leading-snug ${isDark ? 'text-amber-300/90' : 'text-amber-800'}`}>
+                          QR sedang dibuka tamu (belum kirim pesanan)
+                        </span>
                       ) : (
                         <span className="text-xs text-neutral-500 font-semibold block">
                           Tersedia (Kosong)
@@ -1757,20 +1810,39 @@ export const CashierPOS: React.FC<CashierPOSProps> = ({
                       )}
                     </div>
 
-                    {isOccupied && (
-                      <button
-                        onClick={() => {
-                          setStatusFilter('semua');
-                          setSearchQuery(tbl);
-                          setActiveTab('antrean');
-                        }}
-                        className={`text-[10px] font-bold hover:underline text-left mt-1 cursor-pointer ${
-                          isDark ? 'text-amber-400' : 'text-amber-700'
-                        }`}
-                      >
-                        Lihat Tiket & Pesanan →
-                      </button>
-                    )}
+                    <div className="space-y-1 pt-1">
+                      {isOccupied && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setStatusFilter('semua');
+                            setSearchQuery(tbl);
+                            setActiveTab('antrean');
+                          }}
+                          className={`text-[10px] font-bold hover:underline text-left block cursor-pointer ${
+                            isDark ? 'text-amber-400' : 'text-amber-700'
+                          }`}
+                        >
+                          Lihat Tiket & Pesanan →
+                        </button>
+                      )}
+                      {isDeviceLocked && (
+                        <button
+                          type="button"
+                          disabled={unlockingTable === tbl}
+                          onClick={() => void handleUnlockTableSession(tbl)}
+                          className={`w-full py-1 px-2 rounded-lg border text-[10px] font-semibold flex items-center justify-center gap-1 transition-colors cursor-pointer disabled:opacity-60 ${
+                            isDark
+                              ? 'bg-neutral-800 hover:bg-neutral-700 border-neutral-700 text-neutral-200'
+                              : 'bg-white hover:bg-neutral-100 border-neutral-300 text-neutral-800'
+                          }`}
+                          title="Lepas kunci perangkat agar HP baru bisa scan QR meja ini"
+                        >
+                          <Unlock className="w-3 h-3 text-amber-500" />
+                          <span>{unlockingTable === tbl ? 'Membuka...' : 'Buka Kunci HP'}</span>
+                        </button>
+                      )}
+                    </div>
                   </div>
                 );
               })}

@@ -15,6 +15,7 @@ import {
 import { CartItem } from '../App';
 import { isQrisPayment } from './restoInfo';
 import { auth, db, handleFirestoreError, OperationType } from '../firebase';
+import { releaseTableSessionAsStaff } from '../utils/tableAccessSecurity';
 
 export type OrderStatus = 'menunggu' | 'dimasak' | 'siap' | 'lunas' | 'batal';
 
@@ -326,6 +327,18 @@ export const OrderStore = {
       }).catch((error) => {
         handleFirestoreError(error, OperationType.UPDATE, `${PUBLIC_TICKETS_COLLECTION}/${id}`);
       });
+
+      if ((status === 'lunas' || status === 'batal') && target?.tableNumber) {
+        const hasOtherActive = updated.some(
+          (o) =>
+            o.tableNumber === target.tableNumber &&
+            o.status !== 'lunas' &&
+            o.status !== 'batal'
+        );
+        if (!hasOtherActive) {
+          void releaseTableSessionAsStaff(target.tableNumber);
+        }
+      }
     }
 
     return { ok: true };
@@ -378,6 +391,18 @@ export const OrderStore = {
             `${PUBLIC_TICKETS_COLLECTION}/${orderId}`
           );
         });
+
+        if (oldTable && oldTable !== toTable) {
+          const hasRemainingOnOld = updated.some(
+            (o) =>
+              o.tableNumber === oldTable &&
+              o.status !== 'lunas' &&
+              o.status !== 'batal'
+          );
+          if (!hasRemainingOnOld) {
+            void releaseTableSessionAsStaff(oldTable);
+          }
+        }
       }
 
       try {
@@ -441,6 +466,19 @@ export const OrderStore = {
             `${PUBLIC_TICKETS_COLLECTION}/${id}`
           );
         });
+
+        const cancelledTbl = (cancelledOrder as StoreOrder).tableNumber;
+        if (cancelledTbl) {
+          const hasOtherActive = updated.some(
+            (o) =>
+              o.tableNumber === cancelledTbl &&
+              o.status !== 'lunas' &&
+              o.status !== 'batal'
+          );
+          if (!hasOtherActive) {
+            void releaseTableSessionAsStaff(cancelledTbl);
+          }
+        }
       }
 
       try {
@@ -553,6 +591,7 @@ export const OrderStore = {
 
   deleteOrder(id: string) {
     const orders = this.getOrders();
+    const deletedTarget = orders.find((o) => o.id === id);
     const updated = orders.filter((o) => o.id !== id);
     this.saveOrders(updated);
 
@@ -563,6 +602,18 @@ export const OrderStore = {
       batch.commit().catch((error) => {
         handleFirestoreError(error, OperationType.DELETE, `${PUBLIC_TICKETS_COLLECTION}/${id}`);
       });
+
+      if (deletedTarget?.tableNumber) {
+        const hasOtherActive = updated.some(
+          (o) =>
+            o.tableNumber === deletedTarget.tableNumber &&
+            o.status !== 'lunas' &&
+            o.status !== 'batal'
+        );
+        if (!hasOtherActive) {
+          void releaseTableSessionAsStaff(deletedTarget.tableNumber);
+        }
+      }
     }
   },
 

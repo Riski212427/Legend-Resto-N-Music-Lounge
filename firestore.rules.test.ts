@@ -105,4 +105,12 @@ export const DIRTY_DOZEN_SECURITY_TESTS: SecurityTestCase[] = [
     operation: 'get',
     expected: 'PERMISSION_DENIED',
   },
+  {
+    id: 'DD-13',
+    description: 'Second guest device attempting to hijack active non-expired table session',
+    collectionPath: 'table_sessions/Meja_01',
+    operation: 'update',
+    expected: 'PERMISSION_DENIED',
+    payload: { tableNumber: 'Meja 01', active: true, deviceId: 'hijacker-device-999' },
+  },
 ];

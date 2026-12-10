@@ -85,6 +85,30 @@
           "type": "number",
           "description": "Versi timestamp gambar QRIS untuk invalidasi cache pelanggan."
         },
+        "singleDeviceLockEnabled": {
+          "type": "boolean",
+          "description": "Aktifkan kunci 1 perangkat aktif per meja saat memindai QR."
+        },
+        "sessionTtlMinutes": {
+          "type": "number",
+          "description": "Durasi sesi kunci perangkat meja dalam menit (15 - 720)."
+        },
+        "geofenceEnabled": {
+          "type": "boolean",
+          "description": "Aktifkan pembatasan akses pelanggan hanya di area GPS restoran."
+        },
+        "geofenceLat": {
+          "type": "number",
+          "description": "Koordinat latitude pusat restoran."
+        },
+        "geofenceLng": {
+          "type": "number",
+          "description": "Koordinat longitude pusat restoran."
+        },
+        "geofenceRadiusMeters": {
+          "type": "number",
+          "description": "Radius jarak maksimal pelanggan dari restoran dalam meter (20 - 5000)."
+        },
         "updatedAt": {
           "type": "string",
           "format": "date-time",
@@ -97,6 +121,45 @@
         }
       },
       "required": ["soldOutItemIds", "updatedAt", "updatedBy"]
+    },
+    "TableSession": {
+      "title": "TableSession",
+      "description": "Kunci sesi aktif 1 perangkat per QR meja untuk mencegah akses ganda dari perangkat lain.",
+      "type": "object",
+      "properties": {
+        "tableNumber": {
+          "type": "string",
+          "description": "Nomor meja (Meja 01 - Meja 13).",
+          "minLength": 5,
+          "maxLength": 20,
+          "pattern": "^Meja (0[1-9]|1[0-3])$"
+        },
+        "active": {
+          "type": "boolean",
+          "description": "Penanda apakah meja sedang dikunci oleh perangkat aktif."
+        },
+        "deviceId": {
+          "type": "string",
+          "description": "ID unik perangkat pelanggan yang mengklaim meja.",
+          "minLength": 8,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "claimedAtMs": {
+          "type": "number",
+          "description": "Epoch milidetik saat sesi meja mulai diklaim."
+        },
+        "expiresAtMs": {
+          "type": "number",
+          "description": "Epoch milidetik kedaluwarsa otomatis sesi meja."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Timestamp server saat pembaruan terakhir."
+        }
+      },
+      "required": ["tableNumber", "active", "deviceId", "claimedAtMs", "expiresAtMs", "updatedAt"]
     },
     "MenuCatalogBundle": {
       "title": "MenuCatalogBundle",
@@ -576,6 +639,12 @@
         "$ref": "#/entities/UsageMetric"
       },
       "description": "Metrik harian dan bulanan penggunaan Email dan WhatsApp struk untuk pemantauan Super Admin."
+    },
+    "/table_sessions/{tableId}": {
+      "schema": {
+        "$ref": "#/entities/TableSession"
+      },
+      "description": "Status kunci sesi 1 perangkat aktif per meja (Meja_01 sampai Meja_13)."
     }
   }
 }

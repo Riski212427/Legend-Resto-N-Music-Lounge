@@ -32,7 +32,11 @@ import {
   Printer,
   UserCheck,
   Download,
-  Phone
+  Phone,
+  MapPin,
+  RefreshCw,
+  Smartphone,
+  ShieldAlert
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { QRCodeSVG } from 'qrcode.react';
@@ -51,7 +55,19 @@ import { OrderStore, StoreOrder } from './data/orderStore';
 import { useTheme } from './utils/theme';
 import { downloadStaticQrisPng } from './utils/qrisDownload';
 import { formatWhatsappDisplay } from './utils/whatsappReceipt';
-import { subscribeStoreConfig } from './utils/storeConfigSync';
+import {
+  readCachedAccessSecurity,
+  subscribeStoreConfig,
+} from './utils/storeConfigSync';
+import {
+  AccessSecurityConfig,
+  claimTableSession,
+  GeofenceCheckResult,
+  getOrCreateCustomerDeviceId,
+  releaseTableSessionIfOwned,
+  subscribeSingleTableSession,
+  verifyCustomerGeofence,
+} from './utils/tableAccessSecurity';
 import { signOutStaff, subscribeToAuthRole } from './utils/firebaseAuth';
 
 export interface CartItem {
@@ -232,6 +248,20 @@ export default function App() {
   // Live Menu Catalog synced from Firestore
   const [menuCatalog, setMenuCatalog] = useState<MenuItem[]>(() => MenuStore.getMenu());
 
+  // Device Identity, Single-Device Table Lock & Restaurant Geofencing
+  const myDeviceId = useMemo(() => getOrCreateCustomerDeviceId(), []);
+  const [accessSecurity, setAccessSecurity] = useState<AccessSecurityConfig>(() =>
+    readCachedAccessSecurity()
+  );
+  const [geofenceState, setGeofenceState] = useState<'idle' | 'checking' | 'ok' | 'blocked'>('idle');
+  const [geofenceResult, setGeofenceResult] = useState<GeofenceCheckResult | null>(null);
+  const [tableLockConflict, setTableLockConflict] = useState<{
+    tableNumber: string;
+    expiresAtMs?: number;
+    errorMessage?: string;
+  } | null>(null);
+  const [isClaimingTable, setIsClaimingTable] = useState(false);
+
   useEffect(() => {
     const unsubMenu = MenuStore.subscribe((items) => {
       setMenuCatalog(items);
@@ -239,6 +269,7 @@ export default function App() {
     const unsubConfig = subscribeStoreConfig((cfg) => {
       setSoldOutItems(cfg.soldOutItemIds);
       setCustomQrisImage(cfg.customQrisImage);
+      setAccessSecurity(cfg.accessSecurity);
     });
     const handleStorageChange = (e: StorageEvent) => {
       if (e.key === 'legend_sold_out_items') {
@@ -298,24 +329,94 @@ export default function App() {
     }
   };
 
-  const handleScanSuccess = (newTable: string) => {
-    setTableNumber(newTable);
-    setIsTableLocked(true);
-    try {
-      sessionStorage.setItem('legend_scanned_table', newTable);
-      if (activeTableOrders.length === 0) {
-        const now = Date.now();
-        setCustomerSessionStartedAt(now);
-        sessionStorage.setItem('legend_customer_session_started_at', String(now));
-      }
-    } catch {
-      // ignore
-    }
-    setIsScannerOpen(false);
+  const activeTableOrdersRef = useRef<StoreOrder[]>([]);
 
-    // Prompt customer for Name, Email, and WhatsApp to receive payment receipt and lock them
-    setIsCustomerProfileModalOpen(true);
-    showToast(`Scan ${newTable} berhasil! Silakan lengkapi nama, email & no. WA untuk struk pembayaran.`);
+  const attemptClaimTable = React.useCallback(
+    async (
+      targetTable: string,
+      opts?: {
+        openProfileModal?: boolean;
+        toastOnSuccess?: string;
+        previousTableIfSwitching?: string | null;
+      }
+    ): Promise<boolean> => {
+      if (accessSecurity.singleDeviceLockEnabled) {
+        setIsClaimingTable(true);
+        const claimRes = await claimTableSession(
+          targetTable,
+          myDeviceId,
+          accessSecurity.sessionTtlMinutes
+        );
+        setIsClaimingTable(false);
+
+        if (!claimRes.ok) {
+          setTableLockConflict({
+            tableNumber: targetTable,
+            expiresAtMs: claimRes.expiresAtMs,
+            errorMessage: claimRes.errorMessage,
+          });
+          if (!opts?.previousTableIfSwitching) {
+            setIsTableLocked(false);
+            try {
+              sessionStorage.removeItem('legend_scanned_table');
+            } catch {
+              // ignore
+            }
+          }
+          setIsCustomerProfileModalOpen(false);
+          return false;
+        }
+      }
+
+      // Release old table lock if switching tables cleanly without unpaid active orders
+      const currentActiveOrders = activeTableOrdersRef.current;
+      const prevTbl = opts?.previousTableIfSwitching;
+      if (prevTbl && prevTbl !== targetTable) {
+        const hasActiveOnPrev = currentActiveOrders.some(
+          (o) => o.tableNumber === prevTbl
+        );
+        if (!hasActiveOnPrev) {
+          void releaseTableSessionIfOwned(prevTbl, myDeviceId);
+        }
+      }
+
+      setTableLockConflict(null);
+      setTableNumber(targetTable);
+      setIsTableLocked(true);
+      try {
+        sessionStorage.setItem('legend_scanned_table', targetTable);
+        if (currentActiveOrders.length === 0) {
+          const now = Date.now();
+          setCustomerSessionStartedAt(now);
+          sessionStorage.setItem('legend_customer_session_started_at', String(now));
+        }
+      } catch {
+        // ignore
+      }
+
+      if (opts?.openProfileModal) {
+        setIsCustomerProfileModalOpen(true);
+      }
+      if (opts?.toastOnSuccess) {
+        showToast(opts.toastOnSuccess);
+      }
+      return true;
+    },
+    [
+      accessSecurity.singleDeviceLockEnabled,
+      accessSecurity.sessionTtlMinutes,
+      myDeviceId,
+    ]
+  );
+
+  const handleScanSuccess = async (newTable: string) => {
+    setIsScannerOpen(false);
+    const prevLockedTable = isTableLocked ? tableNumber : null;
+    await attemptClaimTable(newTable, {
+      openProfileModal: true,
+      previousTableIfSwitching: prevLockedTable,
+      toastOnSuccess: `Scan ${newTable} berhasil! Silakan lengkapi nama, email & no. WA untuk struk pembayaran.`,
+    });
   };
 
   const handleSaveCustomerProfile = (savedName: string, savedEmail: string, savedWhatsapp: string) => {
@@ -467,6 +568,7 @@ export default function App() {
       )
       .sort((a, b) => b.timestamp - a.timestamp);
   }, [allOrders, isOrderOwnedByCurrentCustomer]);
+  activeTableOrdersRef.current = activeTableOrders;
 
   const activeTableOrder = useMemo(() => {
     if (activeTableOrders.length === 0) return null;
@@ -589,47 +691,143 @@ export default function App() {
   const [chosenOption, setChosenOption] = useState<string>('');
   const [itemNotes, setItemNotes] = useState<string>('');
 
-  // Read URL param for table (e.g. ?meja=02 or ?meja=13)
+  const runGeofenceVerification = React.useCallback(async () => {
+    if (
+      !accessSecurity.geofenceEnabled ||
+      accessSecurity.geofenceLat === null ||
+      accessSecurity.geofenceLng === null
+    ) {
+      setGeofenceResult({ status: 'ok', distanceMeters: 0 });
+      setGeofenceState('ok');
+      return;
+    }
+
+    setGeofenceState('checking');
+    const res = await verifyCustomerGeofence(accessSecurity);
+    setGeofenceResult(res);
+    setGeofenceState(res.status === 'ok' ? 'ok' : 'blocked');
+  }, [accessSecurity]);
+
+  // Verify GPS Geofence automatically for customer view when geofencing is active
   useEffect(() => {
     if (isCashierRoute) return;
-    if (typeof window !== 'undefined') {
-      const params = new URLSearchParams(window.location.search);
-      const mejaParam = params.get('meja') || params.get('table');
-      if (mejaParam) {
-        const num = parseInt(mejaParam.replace(/[^0-9]/g, ''), 10);
-        if (!isNaN(num) && num >= 1 && num <= 13) {
-          const formatted = `Meja ${String(num).padStart(2, '0')}`;
-          setTableNumber(formatted);
-          setIsTableLocked(true);
-          try {
-            sessionStorage.setItem('legend_scanned_table', formatted);
-          } catch {
-            // ignore
-          }
+    if (
+      !accessSecurity.geofenceEnabled ||
+      accessSecurity.geofenceLat === null ||
+      accessSecurity.geofenceLng === null
+    ) {
+      setGeofenceState('ok');
+      setGeofenceResult(null);
+      return;
+    }
+    void runGeofenceVerification();
+  }, [
+    isCashierRoute,
+    accessSecurity.geofenceEnabled,
+    accessSecurity.geofenceLat,
+    accessSecurity.geofenceLng,
+    accessSecurity.geofenceRadiusMeters,
+    runGeofenceVerification,
+  ]);
 
-          // If customer has not registered name, email & whatsapp in this session, open modal
-          const savedName = sessionStorage.getItem('legend_customer_name');
-          const savedEmail = sessionStorage.getItem('legend_customer_email');
-          const savedWhatsapp = sessionStorage.getItem('legend_customer_whatsapp');
-          if (!savedName || !savedEmail || !savedWhatsapp) {
-            setIsCustomerProfileModalOpen(true);
-          }
-          return;
+  // Watch live table session lock so Cashier unlock immediately resets customer session
+  useEffect(() => {
+    if (isCashierRoute || !isTableLocked || !accessSecurity.singleDeviceLockEnabled) {
+      return;
+    }
+    let hasObservedOwnLock = false;
+    const unsub = subscribeSingleTableSession(tableNumber, (session) => {
+      if (!session) return;
+      const isOwnedByMe =
+        session.active &&
+        session.deviceId === myDeviceId &&
+        session.expiresAtMs > Date.now();
+      if (isOwnedByMe) {
+        hasObservedOwnLock = true;
+        return;
+      }
+      if (
+        hasObservedOwnLock ||
+        (session.active && session.deviceId && session.deviceId !== myDeviceId && session.expiresAtMs > Date.now())
+      ) {
+        setIsTableLocked(false);
+        setIsCustomerProfileModalOpen(false);
+        try {
+          sessionStorage.removeItem('legend_scanned_table');
+        } catch {
+          // ignore
+        }
+        if (session.active && session.deviceId !== myDeviceId && session.expiresAtMs > Date.now()) {
+          setTableLockConflict({
+            tableNumber,
+            expiresAtMs: session.expiresAtMs,
+          });
+        } else {
+          showToast(`Sesi ${tableNumber} telah diakhiri kasir. Scan ulang QR meja jika ingin memesan lagi.`);
         }
       }
+    });
+    return () => unsub();
+  }, [isCashierRoute, isTableLocked, tableNumber, myDeviceId, accessSecurity.singleDeviceLockEnabled]);
 
-      // Check if this session previously scanned a table
-      try {
-        const savedTable = sessionStorage.getItem('legend_scanned_table');
-        if (savedTable) {
-          setTableNumber(savedTable);
-          setIsTableLocked(true);
-        }
-      } catch {
-        // ignore
+  // Read URL param for table (e.g. ?meja=02 or ?meja=13) or validate saved session table
+  const lastClaimedKeyRef = useRef<string>('');
+  useEffect(() => {
+    if (isCashierRoute) return;
+    if (typeof window === 'undefined') return;
+    if (
+      accessSecurity.geofenceEnabled &&
+      accessSecurity.geofenceLat !== null &&
+      accessSecurity.geofenceLng !== null &&
+      geofenceState !== 'ok'
+    ) {
+      return;
+    }
+
+    const params = new URLSearchParams(window.location.search);
+    const mejaParam = params.get('meja') || params.get('table');
+    if (mejaParam) {
+      const num = parseInt(mejaParam.replace(/[^0-9]/g, ''), 10);
+      if (!isNaN(num) && num >= 1 && num <= 13) {
+        const formatted = `Meja ${String(num).padStart(2, '0')}`;
+        const claimKey = `${formatted}:${accessSecurity.singleDeviceLockEnabled}:${myDeviceId}`;
+        if (lastClaimedKeyRef.current === claimKey) return;
+        lastClaimedKeyRef.current = claimKey;
+
+        const savedName = sessionStorage.getItem('legend_customer_name');
+        const savedEmail = sessionStorage.getItem('legend_customer_email');
+        const savedWhatsapp = sessionStorage.getItem('legend_customer_whatsapp');
+        const needsProfile = !savedName || !savedEmail || !savedWhatsapp;
+
+        void attemptClaimTable(formatted, {
+          openProfileModal: needsProfile,
+        });
+        return;
       }
     }
-  }, [isCashierRoute]);
+
+    // Validate previously scanned table in this session
+    try {
+      const savedTable = sessionStorage.getItem('legend_scanned_table');
+      if (savedTable) {
+        const claimKey = `${savedTable}:${accessSecurity.singleDeviceLockEnabled}:${myDeviceId}`;
+        if (lastClaimedKeyRef.current === claimKey) return;
+        lastClaimedKeyRef.current = claimKey;
+        void attemptClaimTable(savedTable, { openProfileModal: false });
+      }
+    } catch {
+      // ignore
+    }
+  }, [
+    isCashierRoute,
+    accessSecurity.singleDeviceLockEnabled,
+    accessSecurity.geofenceEnabled,
+    accessSecurity.geofenceLat,
+    accessSecurity.geofenceLng,
+    geofenceState,
+    myDeviceId,
+    attemptClaimTable,
+  ]);
 
   // Filtered menu
   const filteredMenu = useMemo(() => {
@@ -718,15 +916,44 @@ export default function App() {
   };
 
   // Submit Order
-  const handleCheckout = (e: React.FormEvent) => {
+  const handleCheckout = async (e: React.FormEvent) => {
     e.preventDefault();
     if (cart.length === 0) return;
+
+    if (
+      accessSecurity.geofenceEnabled &&
+      accessSecurity.geofenceLat !== null &&
+      accessSecurity.geofenceLng !== null &&
+      geofenceState !== 'ok'
+    ) {
+      void runGeofenceVerification();
+      showToast('Pemesanan hanya dapat dilakukan saat berada di area restoran.');
+      return;
+    }
 
     if (!isTableLocked) {
       setIsCartOpen(false);
       setIsScannerOpen(true);
       showToast('Wajib memindai QR Code di meja Anda terlebih dahulu sebelum memesan.');
       return;
+    }
+
+    if (accessSecurity.singleDeviceLockEnabled) {
+      const claimVerify = await claimTableSession(
+        tableNumber,
+        myDeviceId,
+        accessSecurity.sessionTtlMinutes
+      );
+      if (!claimVerify.ok) {
+        setIsCartOpen(false);
+        setTableLockConflict({
+          tableNumber,
+          expiresAtMs: claimVerify.expiresAtMs,
+          errorMessage: claimVerify.errorMessage,
+        });
+        showToast(`${tableNumber} sedang dikunci oleh perangkat lain.`);
+        return;
+      }
     }
 
     // Verify customer identity, email, and WhatsApp for receipt
@@ -827,6 +1054,122 @@ export default function App() {
         onBackToCustomer={handleBackToCustomerFromStaff}
         onLogout={handleStaffLogout}
       />
+    );
+  }
+
+  // Geofence Gate Screen: Blocks customer access when outside restaurant radius
+  if (
+    accessSecurity.geofenceEnabled &&
+    accessSecurity.geofenceLat !== null &&
+    accessSecurity.geofenceLng !== null &&
+    geofenceState !== 'ok'
+  ) {
+    const isCheckingLoc = geofenceState === 'checking' || geofenceState === 'idle';
+    const distanceLabel =
+      typeof geofenceResult?.distanceMeters === 'number'
+        ? geofenceResult.distanceMeters >= 1000
+          ? `${(geofenceResult.distanceMeters / 1000).toFixed(2)} km`
+          : `${geofenceResult.distanceMeters} meter`
+        : null;
+
+    return (
+      <div
+        className={`min-h-screen flex items-center justify-center p-4 font-sans ${
+          isDark ? 'bg-[#0B0B0D] text-neutral-100' : 'bg-[#F6F6F4] text-neutral-900'
+        }`}
+      >
+        <div
+          className={`w-full max-w-md rounded-3xl border p-6 sm:p-8 shadow-2xl text-center space-y-5 ${
+            isDark ? 'bg-neutral-900 border-neutral-800' : 'bg-white border-neutral-200'
+          }`}
+        >
+          <div className="flex justify-center">
+            <BrandLogo size="sm" />
+          </div>
+
+          <div
+            className={`w-14 h-14 mx-auto rounded-2xl flex items-center justify-center border ${
+              isCheckingLoc
+                ? isDark
+                  ? 'bg-amber-500/15 border-amber-500/40 text-amber-400'
+                  : 'bg-amber-100 border-amber-300 text-amber-700'
+                : isDark
+                ? 'bg-rose-500/15 border-rose-500/40 text-rose-400'
+                : 'bg-rose-100 border-rose-300 text-rose-700'
+            }`}
+          >
+            {isCheckingLoc ? (
+              <RefreshCw className="w-7 h-7 animate-spin" />
+            ) : (
+              <MapPin className="w-7 h-7" />
+            )}
+          </div>
+
+          <div className="space-y-2">
+            <h1 className="text-xl font-serif font-semibold tracking-tight">
+              {isCheckingLoc
+                ? 'Memverifikasi Lokasi Restoran...'
+                : geofenceResult?.status === 'permission_denied'
+                ? 'Izin Lokasi (GPS) Diperlukan'
+                : 'Khusus Pengunjung di Area Resto'}
+            </h1>
+            <p className={`text-xs sm:text-sm leading-relaxed ${isDark ? 'text-neutral-400' : 'text-neutral-600'}`}>
+              {isCheckingLoc
+                ? 'Sistem sedang memastikan perangkat Anda berada di dalam area Legend Resto \'N Music Lounge.'
+                : geofenceResult?.message ||
+                  'Menu & pemesanan QR meja hanya dapat diakses saat Anda berada langsung di lokasi restoran.'}
+            </p>
+          </div>
+
+          {!isCheckingLoc && (
+            <div
+              className={`p-3.5 rounded-2xl border text-left text-xs space-y-1.5 ${
+                isDark ? 'bg-neutral-950/70 border-neutral-800 text-neutral-300' : 'bg-neutral-50 border-neutral-200 text-neutral-700'
+              }`}
+            >
+              <div className="flex items-start gap-2">
+                <MapPin className="w-4 h-4 text-amber-500 shrink-0 mt-0.5" />
+                <div>
+                  <span className="font-semibold block">{RESTO_INFO.name}</span>
+                  <span className={`text-[11px] ${isDark ? 'text-neutral-400' : 'text-neutral-600'}`}>
+                    {RESTO_INFO.shortAddress}
+                  </span>
+                </div>
+              </div>
+              {distanceLabel && (
+                <div className={`pt-1.5 border-t flex items-center justify-between text-[11px] font-mono ${isDark ? 'border-neutral-800' : 'border-neutral-200'}`}>
+                  <span>Jarak terdeteksi:</span>
+                  <strong className={isDark ? 'text-rose-400' : 'text-rose-700'}>
+                    {distanceLabel} (maks. {accessSecurity.geofenceRadiusMeters} m)
+                  </strong>
+                </div>
+              )}
+            </div>
+          )}
+
+          {!isCheckingLoc && (
+            <button
+              type="button"
+              onClick={() => void runGeofenceVerification()}
+              className="w-full py-3 bg-amber-500 hover:bg-amber-400 text-neutral-950 font-semibold text-xs sm:text-sm rounded-xl transition-colors flex items-center justify-center gap-2 cursor-pointer"
+            >
+              <RefreshCw className="w-4 h-4" />
+              <span>Cek Ulang Lokasi GPS</span>
+            </button>
+          )}
+
+          <div className={`pt-3 border-t flex items-center justify-between text-[11px] ${isDark ? 'border-neutral-800 text-neutral-500' : 'border-neutral-200 text-neutral-500'}`}>
+            <span>Anda kasir atau pemilik resto?</span>
+            <button
+              type="button"
+              onClick={handleOpenStaffLogin}
+              className={`font-semibold underline cursor-pointer ${isDark ? 'text-amber-400 hover:text-amber-300' : 'text-amber-700 hover:text-amber-800'}`}
+            >
+              Login Staf / Kasir
+            </button>
+          </div>
+        </div>
+      </div>
     );
   }
 
@@ -3193,6 +3536,107 @@ export default function App() {
               <CheckCircle2 className={`w-4 h-4 shrink-0 ${isDark ? 'text-emerald-400' : 'text-emerald-600'}`} />
               <span>{toastMessage}</span>
             </motion.div>
+          )}
+        </AnimatePresence>
+
+        {/* Single-Device Table Lock Conflict Modal */}
+        <AnimatePresence>
+          {tableLockConflict && (
+            <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
+              <motion.div
+                initial={{ opacity: 0 }}
+                animate={{ opacity: 1 }}
+                exit={{ opacity: 0 }}
+                className="fixed inset-0 bg-black/85 backdrop-blur-xs"
+              />
+              <motion.div
+                initial={{ opacity: 0, scale: 0.92, y: 15 }}
+                animate={{ opacity: 1, scale: 1, y: 0 }}
+                exit={{ opacity: 0, scale: 0.95 }}
+                transition={{ type: 'spring', damping: 25, stiffness: 350 }}
+                className={`relative w-full max-w-sm rounded-3xl p-6 shadow-2xl space-y-4 z-10 border text-center ${
+                  isDark
+                    ? 'bg-neutral-900 border-rose-500/40 text-neutral-100'
+                    : 'bg-white border-rose-300 text-neutral-900'
+                }`}
+              >
+                <div
+                  className={`w-12 h-12 mx-auto rounded-2xl flex items-center justify-center border ${
+                    isDark
+                      ? 'bg-rose-500/15 border-rose-500/40 text-rose-400'
+                      : 'bg-rose-100 border-rose-300 text-rose-700'
+                  }`}
+                >
+                  <ShieldAlert className="w-6 h-6" />
+                </div>
+
+                <div className="space-y-1.5">
+                  <p className={`text-xs font-mono font-bold ${isDark ? 'text-amber-400' : 'text-amber-700'}`}>
+                    {tableLockConflict.tableNumber} · Akses Terkunci 1 Perangkat
+                  </p>
+                  <h3 className="text-lg font-serif font-semibold">
+                    {tableLockConflict.errorMessage
+                      ? 'Gagal Memverifikasi Meja'
+                      : 'Meja Sedang Digunakan Perangkat Lain'}
+                  </h3>
+                  <p className={`text-xs leading-relaxed ${isDark ? 'text-neutral-400' : 'text-neutral-600'}`}>
+                    {tableLockConflict.errorMessage ||
+                      `Demi mencegah pesanan ganda, ${tableLockConflict.tableNumber} hanya dapat diakses oleh 1 HP/perangkat aktif sekaligus. Jika Anda baru duduk atau berganti HP, silakan hubungi kasir untuk membuka kunci meja.`}
+                  </p>
+                </div>
+
+                <div className="space-y-2 pt-1">
+                  <button
+                    type="button"
+                    disabled={isClaimingTable}
+                    onClick={() =>
+                      void attemptClaimTable(tableLockConflict.tableNumber, {
+                        openProfileModal: !customerName || !customerEmail || !customerWhatsapp,
+                        toastOnSuccess: `${tableLockConflict.tableNumber} berhasil diklaim oleh perangkat Anda!`,
+                      })
+                    }
+                    className="w-full py-2.5 bg-amber-500 hover:bg-amber-400 disabled:opacity-60 text-neutral-950 font-semibold text-xs rounded-xl transition-colors flex items-center justify-center gap-1.5 cursor-pointer"
+                  >
+                    <RefreshCw className={`w-3.5 h-3.5 ${isClaimingTable ? 'animate-spin' : ''}`} />
+                    <span>{isClaimingTable ? 'Memeriksa...' : 'Coba Akses Lagi'}</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setTableLockConflict(null);
+                      setIsScannerOpen(true);
+                    }}
+                    className={`w-full py-2.5 rounded-xl border text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer transition-colors ${
+                      isDark
+                        ? 'bg-neutral-800 hover:bg-neutral-700 border-neutral-700 text-neutral-200'
+                        : 'bg-neutral-100 hover:bg-neutral-200 border-neutral-300 text-neutral-800'
+                    }`}
+                  >
+                    <Camera className="w-3.5 h-3.5 text-amber-500" />
+                    <span>Scan QR Meja Lain</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setTableLockConflict(null);
+                      if (typeof window !== 'undefined' && window.location.search.includes('meja')) {
+                        const url = new URL(window.location.href);
+                        url.searchParams.delete('meja');
+                        url.searchParams.delete('table');
+                        window.history.replaceState({}, '', url.pathname + url.search);
+                      }
+                    }}
+                    className={`w-full py-2 text-xs font-medium rounded-xl cursor-pointer transition-colors ${
+                      isDark ? 'text-neutral-400 hover:text-neutral-200' : 'text-neutral-500 hover:text-neutral-800'
+                    }`}
+                  >
+                    Tutup
+                  </button>
+                </div>
+              </motion.div>
+            </div>
           )}
         </AnimatePresence>
       </div>

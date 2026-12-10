@@ -30,6 +30,8 @@ import {
   ChevronDown,
   User,
   Lock,
+  Unlock,
+  MapPin,
   MessageSquareQuote,
   Sun,
   Moon,
@@ -75,12 +77,20 @@ import {
   upsertStaffRole,
 } from '../utils/firebaseAuth';
 import {
+  readCachedAccessSecurity,
+  saveAccessSecurityToCloud,
   saveCustomQrisToCloud,
   saveIntegrationSettingsToCloud,
   saveSoldOutItemIdsToCloud,
   subscribeIntegrationSettings,
   subscribeStoreConfig,
 } from '../utils/storeConfigSync';
+import {
+  AccessSecurityConfig,
+  releaseTableSessionAsStaff,
+  subscribeAllTableSessions,
+  TableSessionRecord,
+} from '../utils/tableAccessSecurity';
 import {
   getReceiptScriptUrl,
   saveReceiptScriptUrl,
@@ -145,12 +155,13 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
   const [showScriptGuide, setShowScriptGuide] = useState(false);
 
   // Collapsible sections in Tab Pengaturan
-  type SettingsSectionKey = 'qris' | 'email' | 'staff';
+  type SettingsSectionKey = 'qris' | 'email' | 'security' | 'staff';
   const [expandedSettingsSections, setExpandedSettingsSections] = useState<
     Record<SettingsSectionKey, boolean>
   >({
     qris: false,
     email: false,
+    security: false,
     staff: false,
   });
   const toggleSettingsSection = (key: SettingsSectionKey) => {
@@ -162,9 +173,31 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
     setExpandedSettingsSections({
       qris: next,
       email: next,
+      security: next,
       staff: next,
     });
   };
+
+  // Single-Device Table Lock & Restaurant Geofencing Config
+  const [accessSecurityForm, setAccessSecurityForm] = useState<AccessSecurityConfig>(() =>
+    readCachedAccessSecurity()
+  );
+  const [geofenceLatInput, setGeofenceLatInput] = useState<string>(() => {
+    const cached = readCachedAccessSecurity();
+    return cached.geofenceLat !== null ? String(cached.geofenceLat) : '';
+  });
+  const [geofenceLngInput, setGeofenceLngInput] = useState<string>(() => {
+    const cached = readCachedAccessSecurity();
+    return cached.geofenceLng !== null ? String(cached.geofenceLng) : '';
+  });
+  const [isCapturingGps, setIsCapturingGps] = useState(false);
+  const [isSavingSecurity, setIsSavingSecurity] = useState(false);
+  const [securityFeedback, setSecurityFeedback] = useState<{
+    type: 'success' | 'error';
+    text: string;
+  } | null>(null);
+  const [tableSessions, setTableSessions] = useState<Record<string, TableSessionRecord>>({});
+  const [unlockingTableName, setUnlockingTableName] = useState<string | null>(null);
 
   const [orderToVoid, setOrderToVoid] = useState<{ id: string; orderNumber: string } | null>(null);
   const [toastMsg, setToastMsg] = useState<string | null>(null);
@@ -262,6 +295,17 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
     const unsubConfig = subscribeStoreConfig((cfg) => {
       setSoldOutItemIds(cfg.soldOutItemIds);
       setCustomQrisImage(cfg.customQrisImage);
+      setAccessSecurityForm(cfg.accessSecurity);
+      setGeofenceLatInput(
+        cfg.accessSecurity.geofenceLat !== null
+          ? String(cfg.accessSecurity.geofenceLat)
+          : ''
+      );
+      setGeofenceLngInput(
+        cfg.accessSecurity.geofenceLng !== null
+          ? String(cfg.accessSecurity.geofenceLng)
+          : ''
+      );
     });
 
     const unsubIntegration = subscribeIntegrationSettings((settings) => {
@@ -275,14 +319,123 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
       setStaffRoles(roles);
     });
 
+    const unsubTableSessions = subscribeAllTableSessions((sessionsMap) => {
+      setTableSessions(sessionsMap);
+    });
+
     return () => {
       unsubOrders();
       unsubMenu();
       unsubConfig();
       unsubIntegration();
       unsubStaffRoles();
+      unsubTableSessions();
     };
   }, []);
+
+  const handleCaptureRestoGps = () => {
+    if (typeof navigator === 'undefined' || !navigator.geolocation) {
+      setSecurityFeedback({
+        type: 'error',
+        text: 'Browser ini tidak mendukung pengambilan koordinat GPS otomatis. Silakan salin Latitude & Longitude dari Google Maps.',
+      });
+      return;
+    }
+    setIsCapturingGps(true);
+    setSecurityFeedback(null);
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        const lat = Number(pos.coords.latitude.toFixed(6));
+        const lng = Number(pos.coords.longitude.toFixed(6));
+        setGeofenceLatInput(String(lat));
+        setGeofenceLngInput(String(lng));
+        setAccessSecurityForm((prev) => ({
+          ...prev,
+          geofenceLat: lat,
+          geofenceLng: lng,
+        }));
+        setIsCapturingGps(false);
+        setSecurityFeedback({
+          type: 'success',
+          text: `Koordinat berhasil diambil (${lat}, ${lng}, akurasi ~${Math.round(
+            pos.coords.accuracy || 0
+          )} m). Klik "Simpan Pengaturan Keamanan" di bawah.`,
+        });
+      },
+      (err) => {
+        setIsCapturingGps(false);
+        setSecurityFeedback({
+          type: 'error',
+          text:
+            err.code === err.PERMISSION_DENIED
+              ? 'Izin lokasi ditolak oleh browser. Izinkan akses lokasi atau tempel koordinat dari Google Maps secara manual.'
+              : 'Gagal mengambil lokasi GPS. Pastikan GPS aktif lalu coba lagi.',
+        });
+      },
+      { enableHighAccuracy: true, timeout: 12000, maximumAge: 0 }
+    );
+  };
+
+  const handleSaveAccessSecurity = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSecurityFeedback(null);
+
+    const parsedLat = geofenceLatInput.trim() ? Number(geofenceLatInput.trim()) : null;
+    const parsedLng = geofenceLngInput.trim() ? Number(geofenceLngInput.trim()) : null;
+
+    if (
+      accessSecurityForm.geofenceEnabled &&
+      (parsedLat === null ||
+        parsedLng === null ||
+        !Number.isFinite(parsedLat) ||
+        !Number.isFinite(parsedLng) ||
+        parsedLat < -90 ||
+        parsedLat > 90 ||
+        parsedLng < -180 ||
+        parsedLng > 180)
+    ) {
+      setSecurityFeedback({
+        type: 'error',
+        text: 'Untuk mengaktifkan Kunci Lokasi Resto (Geofencing), isi Latitude dan Longitude yang valid terlebih dahulu.',
+      });
+      return;
+    }
+
+    setIsSavingSecurity(true);
+    try {
+      const payload: AccessSecurityConfig = {
+        ...accessSecurityForm,
+        geofenceLat: parsedLat !== null && Number.isFinite(parsedLat) ? parsedLat : null,
+        geofenceLng: parsedLng !== null && Number.isFinite(parsedLng) ? parsedLng : null,
+      };
+      await saveAccessSecurityToCloud(payload);
+      setSecurityFeedback({
+        type: 'success',
+        text: 'Pengaturan keamanan QR meja & lokasi resto berhasil disimpan & langsung aktif di seluruh perangkat pelanggan!',
+      });
+      showNotification('Pengaturan keamanan akses QR & lokasi berhasil disimpan!');
+    } catch (err) {
+      setSecurityFeedback({
+        type: 'error',
+        text:
+          err instanceof Error
+            ? err.message
+            : 'Gagal menyimpan pengaturan keamanan ke server.',
+      });
+    } finally {
+      setIsSavingSecurity(false);
+    }
+  };
+
+  const handleAdminUnlockTable = async (tbl: string) => {
+    setUnlockingTableName(tbl);
+    try {
+      await releaseTableSessionAsStaff(tbl);
+      showNotification(`Kunci perangkat untuk ${tbl} berhasil dibuka!`);
+    } finally {
+      setUnlockingTableName(null);
+    }
+  };
 
   // Real-time clock update
   useEffect(() => {
@@ -2811,6 +2964,363 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
                   )}
                 </div>
                       </div>
+                    </motion.div>
+                  )}
+                </AnimatePresence>
+              </div>
+
+              {/* 2b. Keamanan Akses QR Meja (1 Perangkat) & Geofencing Lokasi Resto (Collapsible) */}
+              <div
+                className={`border rounded-2xl overflow-hidden transition-colors ${
+                  isDark ? 'bg-neutral-800/60 border-neutral-700' : 'bg-neutral-50 border-neutral-200'
+                }`}
+              >
+                <button
+                  type="button"
+                  onClick={() => toggleSettingsSection('security')}
+                  aria-expanded={expandedSettingsSections.security}
+                  className="w-full p-4 flex items-center justify-between gap-3 text-left cursor-pointer hover:bg-amber-500/5 transition-colors"
+                >
+                  <div className="flex items-center gap-3 min-w-0">
+                    <div className={`w-9 h-9 rounded-xl border flex items-center justify-center shrink-0 ${
+                      isDark ? 'bg-amber-500/15 border-amber-500/30 text-amber-400' : 'bg-amber-100 border-amber-300 text-amber-800'
+                    }`}>
+                      <ShieldCheck className="w-4 h-4" />
+                    </div>
+                    <div className="min-w-0">
+                      <div className={`font-bold text-xs uppercase tracking-wider truncate ${
+                        isDark ? 'text-neutral-100' : 'text-neutral-900'
+                      }`}>
+                        Keamanan Akses QR (1 Perangkat &amp; Lokasi Resto)
+                      </div>
+                      <p className={`text-[11px] truncate ${isDark ? 'text-neutral-400' : 'text-neutral-600'}`}>
+                        Kunci 1 HP per QR meja &amp; batasi akses hanya saat pengunjung berada di resto
+                      </p>
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-2 shrink-0">
+                    <span
+                      className={`text-[10px] font-bold px-2.5 py-0.5 rounded-full border ${
+                        accessSecurityForm.singleDeviceLockEnabled || accessSecurityForm.geofenceEnabled
+                          ? isDark
+                            ? 'text-emerald-400 bg-emerald-500/20 border-emerald-500/30'
+                            : 'text-emerald-800 bg-emerald-100 border-emerald-300'
+                          : isDark
+                          ? 'text-neutral-300 bg-neutral-700/60 border-neutral-600'
+                          : 'text-neutral-700 bg-neutral-200/70 border-neutral-300'
+                      }`}
+                    >
+                      {accessSecurityForm.singleDeviceLockEnabled && accessSecurityForm.geofenceEnabled
+                        ? '1 HP + GPS Aktif'
+                        : accessSecurityForm.singleDeviceLockEnabled
+                        ? '1 HP Aktif'
+                        : accessSecurityForm.geofenceEnabled
+                        ? 'GPS Aktif'
+                        : 'Nonaktif'}
+                    </span>
+                    <ChevronDown
+                      className={`w-4 h-4 transition-transform duration-200 ${
+                        expandedSettingsSections.security ? 'rotate-180 text-amber-500' : 'text-neutral-400'
+                      }`}
+                    />
+                  </div>
+                </button>
+
+                <AnimatePresence initial={false}>
+                  {expandedSettingsSections.security && (
+                    <motion.div
+                      initial={{ height: 0, opacity: 0 }}
+                      animate={{ height: 'auto', opacity: 1 }}
+                      exit={{ height: 0, opacity: 0 }}
+                      transition={{ duration: 0.2 }}
+                      className="overflow-hidden"
+                    >
+                      <form
+                        onSubmit={handleSaveAccessSecurity}
+                        className={`px-4 pb-4 pt-3 border-t space-y-4 ${
+                          isDark ? 'border-neutral-700/60' : 'border-neutral-200'
+                        }`}
+                      >
+                        {/* Toggle 1: Single Device Lock */}
+                        <div
+                          className={`p-3.5 rounded-xl border space-y-3 ${
+                            isDark ? 'bg-neutral-900/70 border-neutral-700/70' : 'bg-white border-neutral-200'
+                          }`}
+                        >
+                          <div className="flex items-start justify-between gap-3">
+                            <div className="space-y-0.5">
+                              <div className="flex items-center gap-1.5 font-bold text-xs">
+                                <Lock className="w-3.5 h-3.5 text-amber-500 shrink-0" />
+                                <span>Kunci 1 Perangkat per QR Meja</span>
+                              </div>
+                              <p className={`text-[11px] leading-relaxed ${isDark ? 'text-neutral-400' : 'text-neutral-600'}`}>
+                                Setelah 1 HP memindai QR meja, perangkat lain yang memindai QR meja sama akan diblokir otomatis sampai pesanan lunas/dibatalkan, sesi kedaluwarsa, atau kasir klik Buka Kunci.
+                              </p>
+                            </div>
+                            <button
+                              type="button"
+                              role="switch"
+                              aria-checked={accessSecurityForm.singleDeviceLockEnabled}
+                              onClick={() =>
+                                setAccessSecurityForm((prev) => ({
+                                  ...prev,
+                                  singleDeviceLockEnabled: !prev.singleDeviceLockEnabled,
+                                }))
+                              }
+                              className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ${
+                                accessSecurityForm.singleDeviceLockEnabled
+                                  ? 'bg-amber-500'
+                                  : isDark
+                                  ? 'bg-neutral-700'
+                                  : 'bg-neutral-300'
+                              }`}
+                            >
+                              <span
+                                className={`pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow transition duration-200 ${
+                                  accessSecurityForm.singleDeviceLockEnabled
+                                    ? 'translate-x-5'
+                                    : 'translate-x-0'
+                                }`}
+                              />
+                            </button>
+                          </div>
+
+                          <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-dashed border-neutral-700/30">
+                            <label className={`text-[11px] font-semibold ${isDark ? 'text-neutral-400' : 'text-neutral-700'}`}>
+                              Batas otomatis lepas kunci meja:
+                            </label>
+                            <select
+                              value={accessSecurityForm.sessionTtlMinutes}
+                              onChange={(e) =>
+                                setAccessSecurityForm((prev) => ({
+                                  ...prev,
+                                  sessionTtlMinutes: Number(e.target.value) || 180,
+                                }))
+                              }
+                              className={`px-3 py-1.5 rounded-lg border text-xs font-semibold focus:outline-none focus:border-amber-500 ${
+                                isDark
+                                  ? 'bg-neutral-800 border-neutral-700 text-neutral-100'
+                                  : 'bg-neutral-100 border-neutral-300 text-neutral-900'
+                              }`}
+                            >
+                              <option value={60}>60 Menit (1 Jam)</option>
+                              <option value={120}>120 Menit (2 Jam)</option>
+                              <option value={180}>180 Menit (3 Jam · Disarankan)</option>
+                              <option value={360}>360 Menit (6 Jam)</option>
+                            </select>
+                          </div>
+
+                          {/* Live locked tables list for instant Admin unlock */}
+                          {(() => {
+                            const activeLockedTables = Object.values(tableSessions)
+                              .filter((s) => s.active && s.expiresAtMs > Date.now())
+                              .sort((a, b) => a.tableNumber.localeCompare(b.tableNumber));
+                            if (activeLockedTables.length === 0) {
+                              return (
+                                <p className={`text-[10px] ${isDark ? 'text-neutral-500' : 'text-neutral-500'}`}>
+                                  Belum ada meja yang sedang terkunci saat ini. Kasir juga dapat membuka kunci langsung dari tab Denah Meja.
+                                </p>
+                              );
+                            }
+                            return (
+                              <div className="space-y-1.5 pt-1">
+                                <span className={`text-[10px] font-bold uppercase tracking-wider block ${isDark ? 'text-amber-400' : 'text-amber-800'}`}>
+                                  Meja Terkunci Saat Ini ({activeLockedTables.length}):
+                                </span>
+                                <div className="flex flex-wrap gap-1.5">
+                                  {activeLockedTables.map((sess) => (
+                                    <button
+                                      key={sess.tableNumber}
+                                      type="button"
+                                      disabled={unlockingTableName === sess.tableNumber}
+                                      onClick={() => void handleAdminUnlockTable(sess.tableNumber)}
+                                      className={`px-2.5 py-1 rounded-lg border text-[10px] font-semibold flex items-center gap-1 cursor-pointer transition-colors disabled:opacity-60 ${
+                                        isDark
+                                          ? 'bg-amber-500/15 hover:bg-amber-500/25 border-amber-500/40 text-amber-300'
+                                          : 'bg-amber-50 hover:bg-amber-100 border-amber-300 text-amber-900'
+                                      }`}
+                                      title="Klik untuk membuka kunci meja ini"
+                                    >
+                                      <Unlock className="w-3 h-3" />
+                                      <span>
+                                        {sess.tableNumber} ·{' '}
+                                        {unlockingTableName === sess.tableNumber ? 'Membuka...' : 'Buka'}
+                                      </span>
+                                    </button>
+                                  ))}
+                                </div>
+                              </div>
+                            );
+                          })()}
+                        </div>
+
+                        {/* Toggle 2: Restaurant GPS Geofencing */}
+                        <div
+                          className={`p-3.5 rounded-xl border space-y-3 ${
+                            isDark ? 'bg-neutral-900/70 border-neutral-700/70' : 'bg-white border-neutral-200'
+                          }`}
+                        >
+                          <div className="flex items-start justify-between gap-3">
+                            <div className="space-y-0.5">
+                              <div className="flex items-center gap-1.5 font-bold text-xs">
+                                <MapPin className="w-3.5 h-3.5 text-amber-500 shrink-0" />
+                                <span>Kunci Lokasi Restoran (Geofencing GPS)</span>
+                              </div>
+                              <p className={`text-[11px] leading-relaxed ${isDark ? 'text-neutral-400' : 'text-neutral-600'}`}>
+                                Hanya pengunjung yang berada di sekitar koordinat GPS Legend Resto yang dapat membuka menu &amp; memesan. Halaman Kasir/Admin (<code>?mode=kasir</code>) tetap bisa dibuka dari mana saja.
+                              </p>
+                            </div>
+                            <button
+                              type="button"
+                              role="switch"
+                              aria-checked={accessSecurityForm.geofenceEnabled}
+                              onClick={() =>
+                                setAccessSecurityForm((prev) => ({
+                                  ...prev,
+                                  geofenceEnabled: !prev.geofenceEnabled,
+                                }))
+                              }
+                              className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ${
+                                accessSecurityForm.geofenceEnabled
+                                  ? 'bg-amber-500'
+                                  : isDark
+                                  ? 'bg-neutral-700'
+                                  : 'bg-neutral-300'
+                              }`}
+                            >
+                              <span
+                                className={`pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow transition duration-200 ${
+                                  accessSecurityForm.geofenceEnabled
+                                    ? 'translate-x-5'
+                                    : 'translate-x-0'
+                                }`}
+                              />
+                            </button>
+                          </div>
+
+                          <div className="flex flex-wrap items-center gap-2">
+                            <button
+                              type="button"
+                              disabled={isCapturingGps}
+                              onClick={handleCaptureRestoGps}
+                              className={`px-3 py-2 rounded-xl border text-xs font-bold flex items-center gap-1.5 cursor-pointer transition-colors disabled:opacity-60 ${
+                                isDark
+                                  ? 'bg-amber-500/15 hover:bg-amber-500/25 border-amber-500/40 text-amber-300'
+                                  : 'bg-amber-100 hover:bg-amber-200 border-amber-300 text-amber-900'
+                              }`}
+                            >
+                              {isCapturingGps ? (
+                                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                              ) : (
+                                <MapPin className="w-3.5 h-3.5" />
+                              )}
+                              <span>
+                                {isCapturingGps
+                                  ? 'Mengambil GPS...'
+                                  : 'Ambil Lokasi GPS Saya Sekarang'}
+                              </span>
+                            </button>
+                            <span className={`text-[10px] ${isDark ? 'text-neutral-500' : 'text-neutral-500'}`}>
+                              atau tempel koordinat dari Google Maps
+                            </span>
+                          </div>
+
+                          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                            <div>
+                              <label className={`text-[10px] font-semibold block mb-1 ${isDark ? 'text-neutral-400' : 'text-neutral-600'}`}>
+                                Latitude Resto
+                              </label>
+                              <input
+                                type="text"
+                                inputMode="decimal"
+                                value={geofenceLatInput}
+                                onChange={(e) => setGeofenceLatInput(e.target.value)}
+                                placeholder="-6.178300"
+                                className={`w-full px-3 py-2 border rounded-xl text-xs font-mono focus:outline-none focus:border-amber-500 ${
+                                  isDark
+                                    ? 'bg-neutral-800 border-neutral-700 text-neutral-100 placeholder:text-neutral-600'
+                                    : 'bg-neutral-50 border-neutral-300 text-neutral-900'
+                                }`}
+                              />
+                            </div>
+                            <div>
+                              <label className={`text-[10px] font-semibold block mb-1 ${isDark ? 'text-neutral-400' : 'text-neutral-600'}`}>
+                                Longitude Resto
+                              </label>
+                              <input
+                                type="text"
+                                inputMode="decimal"
+                                value={geofenceLngInput}
+                                onChange={(e) => setGeofenceLngInput(e.target.value)}
+                                placeholder="106.631900"
+                                className={`w-full px-3 py-2 border rounded-xl text-xs font-mono focus:outline-none focus:border-amber-500 ${
+                                  isDark
+                                    ? 'bg-neutral-800 border-neutral-700 text-neutral-100 placeholder:text-neutral-600'
+                                    : 'bg-neutral-50 border-neutral-300 text-neutral-900'
+                                }`}
+                              />
+                            </div>
+                            <div>
+                              <label className={`text-[10px] font-semibold block mb-1 ${isDark ? 'text-neutral-400' : 'text-neutral-600'}`}>
+                                Radius Area Resto
+                              </label>
+                              <select
+                                value={accessSecurityForm.geofenceRadiusMeters}
+                                onChange={(e) =>
+                                  setAccessSecurityForm((prev) => ({
+                                    ...prev,
+                                    geofenceRadiusMeters: Number(e.target.value) || 150,
+                                  }))
+                                }
+                                className={`w-full px-3 py-2 border rounded-xl text-xs font-semibold focus:outline-none focus:border-amber-500 ${
+                                  isDark
+                                    ? 'bg-neutral-800 border-neutral-700 text-neutral-100'
+                                    : 'bg-neutral-50 border-neutral-300 text-neutral-900'
+                                }`}
+                              >
+                                <option value={50}>50 meter (Sangat Ketat)</option>
+                                <option value={100}>100 meter</option>
+                                <option value={150}>150 meter (Disarankan)</option>
+                                <option value={250}>250 meter</option>
+                                <option value={500}>500 meter</option>
+                              </select>
+                            </div>
+                          </div>
+
+                          <p className={`text-[10px] leading-relaxed ${isDark ? 'text-neutral-500' : 'text-neutral-500'}`}>
+                            Tips: Radius <strong>100–150 m</strong> disarankan karena sinyal GPS di dalam ruangan resto bisa bergeser 20–50 meter.
+                          </p>
+                        </div>
+
+                        {securityFeedback && (
+                          <div
+                            className={`p-2.5 rounded-xl border text-[11px] flex items-start gap-2 ${
+                              securityFeedback.type === 'success'
+                                ? isDark
+                                  ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-300'
+                                  : 'bg-emerald-50 border-emerald-300 text-emerald-800'
+                                : isDark
+                                ? 'bg-rose-500/15 border-rose-500/40 text-rose-300'
+                                : 'bg-rose-50 border-rose-300 text-rose-700'
+                            }`}
+                          >
+                            {securityFeedback.type === 'success' ? (
+                              <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5" />
+                            ) : (
+                              <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                            )}
+                            <span>{securityFeedback.text}</span>
+                          </div>
+                        )}
+
+                        <button
+                          type="submit"
+                          disabled={isSavingSecurity}
+                          className="w-full sm:w-auto px-5 py-2.5 bg-amber-500 hover:bg-amber-400 disabled:opacity-60 text-neutral-950 font-bold text-xs rounded-xl transition-colors cursor-pointer"
+                        >
+                          {isSavingSecurity ? 'Menyimpan...' : 'Simpan Pengaturan Keamanan'}
+                        </button>
+                      </form>
                     </motion.div>
                   )}
                 </AnimatePresence>

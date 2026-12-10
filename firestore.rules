@@ -95,15 +95,43 @@ service cloud.firestore {
 
     function isValidStoreConfig(data) {
       return data.keys().hasAll(['soldOutItemIds', 'updatedAt', 'updatedBy'])
-        && data.keys().hasOnly(['soldOutItemIds', 'customQrisImage', 'menuVersion', 'qrisVersion', 'updatedAt', 'updatedBy'])
+        && data.keys().hasOnly([
+          'soldOutItemIds', 'customQrisImage', 'menuVersion', 'qrisVersion',
+          'singleDeviceLockEnabled', 'sessionTtlMinutes',
+          'geofenceEnabled', 'geofenceLat', 'geofenceLng', 'geofenceRadiusMeters',
+          'updatedAt', 'updatedBy'
+        ])
         && data.soldOutItemIds is list
         && data.soldOutItemIds.size() <= 200
         && (data.soldOutItemIds.size() == 0 || data.soldOutItemIds[0] is string)
         && (!('customQrisImage' in data) || data.customQrisImage == null || (data.customQrisImage is string && data.customQrisImage.size() <= 700000))
         && (!('menuVersion' in data) || (data.menuVersion is number && data.menuVersion >= 0))
         && (!('qrisVersion' in data) || (data.qrisVersion is number && data.qrisVersion >= 0))
+        && (!('singleDeviceLockEnabled' in data) || data.singleDeviceLockEnabled is bool)
+        && (!('sessionTtlMinutes' in data) || (data.sessionTtlMinutes is number && data.sessionTtlMinutes >= 15 && data.sessionTtlMinutes <= 720))
+        && (!('geofenceEnabled' in data) || data.geofenceEnabled is bool)
+        && (!('geofenceLat' in data) || data.geofenceLat == null || (data.geofenceLat is number && data.geofenceLat >= -90 && data.geofenceLat <= 90))
+        && (!('geofenceLng' in data) || data.geofenceLng == null || (data.geofenceLng is number && data.geofenceLng >= -180 && data.geofenceLng <= 180))
+        && (!('geofenceRadiusMeters' in data) || (data.geofenceRadiusMeters is number && data.geofenceRadiusMeters >= 20 && data.geofenceRadiusMeters <= 5000))
         && data.updatedAt is timestamp
         && data.updatedBy is string && data.updatedBy.size() >= 1 && data.updatedBy.size() <= 128;
+    }
+
+    function isValidTableSessionId(id) {
+      return isValidId(id) && id.matches('^Meja_(0[1-9]|1[0-3])$');
+    }
+
+    function isValidTableSession(data) {
+      return data.keys().hasAll(['tableNumber', 'active', 'deviceId', 'claimedAtMs', 'expiresAtMs', 'updatedAt'])
+        && data.keys().hasOnly(['tableNumber', 'active', 'deviceId', 'claimedAtMs', 'expiresAtMs', 'updatedAt'])
+        && data.tableNumber is string && data.tableNumber.size() >= 5 && data.tableNumber.size() <= 20
+        && data.tableNumber.matches('^Meja (0[1-9]|1[0-3])$')
+        && data.active is bool
+        && data.deviceId is string && data.deviceId.size() >= 8 && data.deviceId.size() <= 128
+        && data.deviceId.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.claimedAtMs is number && data.claimedAtMs >= 0
+        && data.expiresAtMs is number && data.expiresAtMs >= 0
+        && data.updatedAt is timestamp;
     }
 
     function isValidMenuCatalogBundle(data) {
@@ -424,6 +452,42 @@ service cloud.firestore {
         && incoming().updatedAt == request.time
         && incoming().updatedBy == request.auth.uid;
       allow delete: if isSuperAdmin() && isValidId(periodId);
+    }
+
+    // 8. Single-Device Table Session Locks (Zero PII; 1 active device per table QR)
+    match /table_sessions/{tableId} {
+      allow get: if isValidTableSessionId(tableId);
+      allow list: if isStaff();
+      allow create: if isValidTableSessionId(tableId)
+        && isValidTableSession(incoming())
+        && incoming().updatedAt == request.time
+        && (
+          isStaff() ||
+          (
+            incoming().active == true
+            && incoming().expiresAtMs > request.time.toMillis()
+            && incoming().expiresAtMs <= request.time.toMillis() + 43200000
+          )
+        );
+      allow update: if isValidTableSessionId(tableId)
+        && isValidTableSession(incoming())
+        && incoming().tableNumber == existing().tableNumber
+        && incoming().updatedAt == request.time
+        && (
+          isStaff() ||
+          (
+            (!existing().active || existing().expiresAtMs <= request.time.toMillis())
+            && incoming().active == true
+            && incoming().expiresAtMs > request.time.toMillis()
+            && incoming().expiresAtMs <= request.time.toMillis() + 43200000
+          ) ||
+          (
+            existing().active == true
+            && existing().deviceId == incoming().deviceId
+            && incoming().expiresAtMs <= request.time.toMillis() + 43200000
+          )
+        );
+      allow delete: if isSuperAdmin() && isValidTableSessionId(tableId);
     }
   }
 }

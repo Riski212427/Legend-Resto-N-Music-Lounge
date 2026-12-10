@@ -7,6 +7,7 @@
 4. **Ticket State & Terminal Locking**: Newly created `/public_tickets/{orderId}` documents MUST start with `status == 'menunggu'` and `isPaid == false`. Guests cannot mark orders as `'lunas'`, `'dimasak'`, `'siap'`, or `'batal'`, nor modify `total` or `items` after submission. Guests can only submit a `rating` once when `status == 'lunas'`.
 5. **No Blanket List Leaks**: Guests can subscribe by exact `orderId` (`get` on `/public_tickets/{orderId}`), while `list` on `/public_tickets`, `/order_contacts`, `/staff_roles`, and `/integration_settings` is strictly restricted to verified staff/admin.
 6. **Temporal Integrity & Path Hardening**: Every document ID matches `^[a-zA-Z0-9_\-]+$` (`<= 128` chars), `createdAt == request.time` on creation, `updatedAt == request.time` on update, and immutable fields (`id`, `orderId`, `createdAt`) cannot be altered.
+7. **Single-Device Table Lock Integrity**: `/table_sessions/{tableId}` strictly accepts IDs matching `^Meja_(0[1-9]|1[0-3])$`, stores zero PII, caps session TTL to <= 12 hours, and prevents another guest device from overwriting an active non-expired session unless released by verified staff.
 
 ## 2. "Dirty Dozen" Attack Payloads (All MUST fail with `PERMISSION_DENIED`)
 1. **Shadow Field Injection on Public Ticket Create**: Creating `/public_tickets/ord-hack1` with all valid fields plus an undocumented field `adminOverride: true`.
@@ -21,3 +22,4 @@
 10. **Status Shortcutting / Overwriting Rating**: Guest trying to change `status` on `/public_tickets/ord-1` or overwrite an already-submitted `rating`.
 11. **Terminal State Violation**: Updating `items` or `total` after ticket `status == 'lunas'`.
 12. **Integration Secrets Leak**: Unauthenticated user or non-staff user reading `/integration_settings/receipts` (containing `waAccessToken`).
+13. **Table Session Hijack**: Second guest device attempting to overwrite an active non-expired `/table_sessions/Meja_01` with a different `deviceId`.
