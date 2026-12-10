@@ -158,6 +158,8 @@ export default function App() {
   const [tableNumber, setTableNumber] = useState('Meja 01');
   const [isTableLocked, setIsTableLocked] = useState(() => {
     try {
+      const cachedSec = readCachedAccessSecurity();
+      if (cachedSec.singleDeviceLockEnabled) return false;
       return !!sessionStorage.getItem('legend_scanned_table');
     } catch {
       return false;
@@ -259,8 +261,35 @@ export default function App() {
     tableNumber: string;
     expiresAtMs?: number;
     errorMessage?: string;
+    fallbackTable?: string | null;
   } | null>(null);
-  const [isClaimingTable, setIsClaimingTable] = useState(false);
+  const [isClaimingTable, setIsClaimingTable] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return false;
+    const params = new URLSearchParams(window.location.search);
+    const path = window.location.pathname.toLowerCase();
+    const hash = window.location.hash.toLowerCase();
+    const isStaffUrl =
+      path === '/kasir' ||
+      path.startsWith('/kasir') ||
+      path === '/pos' ||
+      path.startsWith('/pos') ||
+      hash === '#/kasir' ||
+      hash === '#kasir' ||
+      params.get('mode') === 'kasir' ||
+      params.get('pos') === 'true';
+    if (isStaffUrl) return false;
+    if (!readCachedAccessSecurity().singleDeviceLockEnabled) return false;
+    const meja = params.get('meja') || params.get('table');
+    if (meja) {
+      const num = parseInt(meja.replace(/[^0-9]/g, ''), 10);
+      if (!isNaN(num) && num >= 1 && num <= 13) return true;
+    }
+    try {
+      return !!sessionStorage.getItem('legend_scanned_table');
+    } catch {
+      return false;
+    }
+  });
 
   useEffect(() => {
     const unsubMenu = MenuStore.subscribe((items) => {
@@ -330,6 +359,7 @@ export default function App() {
   };
 
   const activeTableOrdersRef = useRef<StoreOrder[]>([]);
+  const lastClaimedKeyRef = useRef<string>('');
 
   const attemptClaimTable = React.useCallback(
     async (
@@ -354,6 +384,7 @@ export default function App() {
             tableNumber: targetTable,
             expiresAtMs: claimRes.expiresAtMs,
             errorMessage: claimRes.errorMessage,
+            fallbackTable: opts?.previousTableIfSwitching || null,
           });
           if (!opts?.previousTableIfSwitching) {
             setIsTableLocked(false);
@@ -380,6 +411,7 @@ export default function App() {
         }
       }
 
+      lastClaimedKeyRef.current = `${targetTable}:${accessSecurity.singleDeviceLockEnabled}:${myDeviceId}`;
       setTableLockConflict(null);
       setTableNumber(targetTable);
       setIsTableLocked(true);
@@ -392,6 +424,23 @@ export default function App() {
         }
       } catch {
         // ignore
+      }
+
+      if (typeof window !== 'undefined') {
+        try {
+          const url = new URL(window.location.href);
+          const mejaNumMatch = targetTable.match(/\d+/);
+          if (mejaNumMatch && url.searchParams.get('mode') !== 'kasir') {
+            const code = mejaNumMatch[0].padStart(2, '0');
+            if (url.searchParams.get('meja') !== code) {
+              url.searchParams.set('meja', code);
+              url.searchParams.delete('table');
+              window.history.replaceState({}, '', url.pathname + url.search);
+            }
+          }
+        } catch {
+          // ignore
+        }
       }
 
       if (opts?.openProfileModal) {
@@ -411,7 +460,8 @@ export default function App() {
 
   const handleScanSuccess = async (newTable: string) => {
     setIsScannerOpen(false);
-    const prevLockedTable = isTableLocked ? tableNumber : null;
+    const prevLockedTable =
+      tableLockConflict?.fallbackTable || (isTableLocked ? tableNumber : null);
     await attemptClaimTable(newTable, {
       openProfileModal: true,
       previousTableIfSwitching: prevLockedTable,
@@ -771,7 +821,6 @@ export default function App() {
   }, [isCashierRoute, isTableLocked, tableNumber, myDeviceId, accessSecurity.singleDeviceLockEnabled]);
 
   // Read URL param for table (e.g. ?meja=02 or ?meja=13) or validate saved session table
-  const lastClaimedKeyRef = useRef<string>('');
   useEffect(() => {
     if (isCashierRoute) return;
     if (typeof window === 'undefined') return;
@@ -849,6 +898,11 @@ export default function App() {
 
   // Trigger add item
   const handleInitiateAdd = (item: MenuItem) => {
+    if (accessSecurity.singleDeviceLockEnabled && !isTableLocked) {
+      setIsScannerOpen(true);
+      showToast('Wajib scan QR Code meja yang tersedia terlebih dahulu.');
+      return;
+    }
     if (item.options && item.options.length > 0) {
       setConfiguringItem(item);
       setChosenOption(item.options[0]);
@@ -1169,6 +1223,287 @@ export default function App() {
             </button>
           </div>
         </div>
+      </div>
+    );
+  }
+
+  // Full-Page Gate 1: Verifying table availability before entering menu (zero menu flash)
+  if (isClaimingTable && accessSecurity.singleDeviceLockEnabled) {
+    return (
+      <div
+        className={`min-h-screen flex items-center justify-center p-4 font-sans ${
+          isDark ? 'bg-[#0B0B0D] text-neutral-100' : 'bg-[#F6F6F4] text-neutral-900'
+        }`}
+      >
+        <div
+          className={`w-full max-w-md rounded-3xl border p-6 sm:p-8 shadow-2xl text-center space-y-5 ${
+            isDark ? 'bg-neutral-900 border-neutral-800' : 'bg-white border-neutral-200'
+          }`}
+        >
+          <div className="flex justify-center">
+            <BrandLogo size="sm" />
+          </div>
+          <div
+            className={`w-14 h-14 mx-auto rounded-2xl flex items-center justify-center border ${
+              isDark
+                ? 'bg-amber-500/15 border-amber-500/40 text-amber-400'
+                : 'bg-amber-100 border-amber-300 text-amber-700'
+            }`}
+          >
+            <RefreshCw className="w-7 h-7 animate-spin" />
+          </div>
+          <div className="space-y-1.5">
+            <h1 className="text-xl font-serif font-semibold tracking-tight">
+              Memverifikasi Ketersediaan Meja...
+            </h1>
+            <p className={`text-xs sm:text-sm leading-relaxed ${isDark ? 'text-neutral-400' : 'text-neutral-600'}`}>
+              Sistem sedang memastikan meja kosong dan belum terkunci oleh perangkat lain.
+            </p>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  // Full-Page Gate 2: Rejected / Occupied Table Blocker (never allows entering menu!)
+  if (tableLockConflict && accessSecurity.singleDeviceLockEnabled) {
+    return (
+      <div
+        className={`min-h-screen flex items-center justify-center p-4 font-sans ${
+          isDark ? 'bg-[#0B0B0D] text-neutral-100' : 'bg-[#F6F6F4] text-neutral-900'
+        }`}
+      >
+        <div
+          className={`w-full max-w-md rounded-3xl border p-6 sm:p-8 shadow-2xl text-center space-y-5 ${
+            isDark ? 'bg-neutral-900 border-rose-500/40 text-neutral-100' : 'bg-white border-rose-300 text-neutral-900'
+          }`}
+        >
+          <div className="flex items-center justify-between">
+            <BrandLogo size="sm" />
+            <button
+              type="button"
+              onClick={toggleTheme}
+              className={`w-9 h-9 rounded-lg border transition-colors flex items-center justify-center cursor-pointer ${
+                isDark
+                  ? 'bg-neutral-800/80 hover:bg-neutral-800 text-amber-400 border-neutral-700/80'
+                  : 'bg-neutral-50 hover:bg-neutral-100 text-neutral-700 border-neutral-200'
+              }`}
+              aria-label="Toggle theme"
+            >
+              {isDark ? <Sun className="w-4 h-4 text-amber-400" /> : <Moon className="w-4 h-4 text-neutral-700" />}
+            </button>
+          </div>
+
+          <div
+            className={`w-14 h-14 mx-auto rounded-2xl flex items-center justify-center border ${
+              isDark
+                ? 'bg-rose-500/15 border-rose-500/40 text-rose-400'
+                : 'bg-rose-100 border-rose-300 text-rose-700'
+            }`}
+          >
+            <ShieldAlert className="w-7 h-7" />
+          </div>
+
+          <div className="space-y-2">
+            <p className={`text-xs font-mono font-bold ${isDark ? 'text-amber-400' : 'text-amber-700'}`}>
+              {tableLockConflict.tableNumber} · Akses Ditolak (1 Perangkat Aktif)
+            </p>
+            <h1 className="text-xl font-serif font-semibold tracking-tight">
+              {tableLockConflict.errorMessage
+                ? 'Gagal Memverifikasi Meja'
+                : `${tableLockConflict.tableNumber} Sudah Terisi`}
+            </h1>
+            <p className={`text-xs sm:text-sm leading-relaxed ${isDark ? 'text-neutral-400' : 'text-neutral-600'}`}>
+              {tableLockConflict.errorMessage ||
+                `${tableLockConflict.tableNumber} saat ini sedang digunakan oleh perangkat lain. Untuk mencegah pesanan ganda di meja yang sama, pelanggan lain tidak dapat membuka menu dari QR meja ini.`}
+            </p>
+          </div>
+
+          <div
+            className={`p-3 rounded-2xl border text-left text-[11px] leading-relaxed flex items-start gap-2 ${
+              isDark ? 'bg-neutral-950/70 border-neutral-800 text-neutral-300' : 'bg-neutral-50 border-neutral-200 text-neutral-700'
+            }`}
+          >
+            <Smartphone className="w-4 h-4 text-amber-500 shrink-0 mt-0.5" />
+            <span>
+              Jika meja ini sebenarnya sudah kosong atau Anda baru berganti HP, silakan minta kasir menekan{' '}
+              <strong>Buka Kunci HP</strong> di Denah Meja kasir lalu coba akses lagi.
+            </span>
+          </div>
+
+          <div className="space-y-2.5">
+            <button
+              type="button"
+              disabled={isClaimingTable}
+              onClick={() =>
+                void attemptClaimTable(tableLockConflict.tableNumber, {
+                  openProfileModal: !customerName || !customerEmail || !customerWhatsapp,
+                  previousTableIfSwitching: tableLockConflict.fallbackTable || null,
+                  toastOnSuccess: `${tableLockConflict.tableNumber} berhasil diklaim oleh perangkat Anda!`,
+                })
+              }
+              className="w-full py-3 bg-amber-500 hover:bg-amber-400 disabled:opacity-60 text-neutral-950 font-semibold text-xs sm:text-sm rounded-xl transition-colors flex items-center justify-center gap-2 cursor-pointer"
+            >
+              <RefreshCw className={`w-4 h-4 ${isClaimingTable ? 'animate-spin' : ''}`} />
+              <span>{isClaimingTable ? 'Memeriksa...' : 'Coba Akses Meja Ini Lagi'}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setIsScannerOpen(true)}
+              className={`w-full py-2.5 rounded-xl border text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer transition-colors ${
+                isDark
+                  ? 'bg-neutral-800 hover:bg-neutral-700 border-neutral-700 text-neutral-200'
+                  : 'bg-neutral-100 hover:bg-neutral-200 border-neutral-300 text-neutral-800'
+              }`}
+            >
+              <Camera className="w-4 h-4 text-amber-500" />
+              <span>Scan QR Meja Lain</span>
+            </button>
+
+            {tableLockConflict.fallbackTable && (
+              <button
+                type="button"
+                onClick={() => {
+                  const backTable = tableLockConflict.fallbackTable!;
+                  setTableLockConflict(null);
+                  setTableNumber(backTable);
+                  setIsTableLocked(true);
+                }}
+                className={`w-full py-2.5 rounded-xl border text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer transition-colors ${
+                  isDark
+                    ? 'bg-emerald-500/10 hover:bg-emerald-500/20 border-emerald-500/40 text-emerald-300'
+                    : 'bg-emerald-50 hover:bg-emerald-100 border-emerald-300 text-emerald-800'
+                }`}
+              >
+                <ArrowRight className="w-4 h-4 rotate-180" />
+                <span>Kembali ke {tableLockConflict.fallbackTable} (Meja Anda)</span>
+              </button>
+            )}
+          </div>
+
+          <div className={`pt-3 border-t flex items-center justify-between text-[11px] ${isDark ? 'border-neutral-800 text-neutral-500' : 'border-neutral-200 text-neutral-500'}`}>
+            <span>Anda kasir atau pemilik resto?</span>
+            <button
+              type="button"
+              onClick={handleOpenStaffLogin}
+              className={`font-semibold underline cursor-pointer ${isDark ? 'text-amber-400 hover:text-amber-300' : 'text-amber-700 hover:text-amber-800'}`}
+            >
+              Login Staf / Kasir
+            </button>
+          </div>
+        </div>
+
+        <CameraQRScanner
+          isOpen={isScannerOpen}
+          onClose={() => setIsScannerOpen(false)}
+          onScanSuccess={handleScanSuccess}
+          currentTable={tableLockConflict.fallbackTable || 'Belum dapat meja'}
+        />
+      </div>
+    );
+  }
+
+  // Full-Page Gate 3: Require valid QR table scan before entering menu when Single-Device Lock is active
+  if (
+    accessSecurity.singleDeviceLockEnabled &&
+    !isTableLocked &&
+    !isSuccessModalOpen &&
+    !isRatingModalOpen &&
+    !isCustomerReceiptModalOpen
+  ) {
+    return (
+      <div
+        className={`min-h-screen flex items-center justify-center p-4 font-sans ${
+          isDark ? 'bg-[#0B0B0D] text-neutral-100' : 'bg-[#F6F6F4] text-neutral-900'
+        }`}
+      >
+        <div
+          className={`w-full max-w-md rounded-3xl border p-6 sm:p-8 shadow-2xl text-center space-y-5 ${
+            isDark ? 'bg-neutral-900 border-neutral-800 text-neutral-100' : 'bg-white border-neutral-200 text-neutral-900'
+          }`}
+        >
+          <div className="flex items-center justify-between">
+            <BrandLogo size="sm" />
+            <button
+              type="button"
+              onClick={toggleTheme}
+              className={`w-9 h-9 rounded-lg border transition-colors flex items-center justify-center cursor-pointer ${
+                isDark
+                  ? 'bg-neutral-800/80 hover:bg-neutral-800 text-amber-400 border-neutral-700/80'
+                  : 'bg-neutral-50 hover:bg-neutral-100 text-neutral-700 border-neutral-200'
+              }`}
+              aria-label="Toggle theme"
+            >
+              {isDark ? <Sun className="w-4 h-4 text-amber-400" /> : <Moon className="w-4 h-4 text-neutral-700" />}
+            </button>
+          </div>
+
+          <div
+            className={`w-14 h-14 mx-auto rounded-2xl flex items-center justify-center border ${
+              isDark
+                ? 'bg-amber-500/15 border-amber-500/40 text-amber-400'
+                : 'bg-amber-100 border-amber-300 text-amber-700'
+            }`}
+          >
+            <QrCode className="w-7 h-7" />
+          </div>
+
+          <div className="space-y-2">
+            <h1 className="text-xl font-serif font-semibold tracking-tight">
+              Scan QR Meja untuk Membuka Menu
+            </h1>
+            <p className={`text-xs sm:text-sm leading-relaxed ${isDark ? 'text-neutral-400' : 'text-neutral-600'}`}>
+              Silakan pindai QR Code yang tertera di meja Anda. Setiap meja dikunci khusus untuk 1 perangkat aktif agar tidak terjadi pesanan ganda.
+            </p>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => setIsScannerOpen(true)}
+            className="w-full py-3 bg-amber-500 hover:bg-amber-400 text-neutral-950 font-semibold text-xs sm:text-sm rounded-xl transition-colors flex items-center justify-center gap-2 cursor-pointer"
+          >
+            <Camera className="w-4 h-4" />
+            <span>Scan QR Code Meja Sekarang</span>
+          </button>
+
+          <div className={`pt-3 border-t flex items-center justify-between text-[11px] ${isDark ? 'border-neutral-800 text-neutral-500' : 'border-neutral-200 text-neutral-500'}`}>
+            <span>Anda kasir atau pemilik resto?</span>
+            <button
+              type="button"
+              onClick={handleOpenStaffLogin}
+              className={`font-semibold underline cursor-pointer ${isDark ? 'text-amber-400 hover:text-amber-300' : 'text-amber-700 hover:text-amber-800'}`}
+            >
+              Login Staf / Kasir
+            </button>
+          </div>
+        </div>
+
+        <CameraQRScanner
+          isOpen={isScannerOpen}
+          onClose={() => setIsScannerOpen(false)}
+          onScanSuccess={handleScanSuccess}
+          currentTable="Belum scan meja"
+        />
+
+        <AnimatePresence>
+          {toastMessage && (
+            <motion.div
+              initial={{ opacity: 0, y: -20, x: '-50%' }}
+              animate={{ opacity: 1, y: 0, x: '-50%' }}
+              exit={{ opacity: 0, y: -20, x: '-50%' }}
+              transition={{ type: 'spring', damping: 25, stiffness: 350 }}
+              className={`fixed top-4 left-1/2 z-50 border text-xs font-bold px-4 py-2.5 rounded-2xl shadow-2xl flex items-center gap-2 backdrop-blur-md ${
+                isDark
+                  ? 'bg-neutral-900/95 border-amber-500/50 text-neutral-100'
+                  : 'bg-white/95 border-amber-400 text-neutral-900'
+              }`}
+            >
+              <CheckCircle2 className={`w-4 h-4 shrink-0 ${isDark ? 'text-emerald-400' : 'text-emerald-600'}`} />
+              <span>{toastMessage}</span>
+            </motion.div>
+          )}
+        </AnimatePresence>
       </div>
     );
   }
@@ -3536,107 +3871,6 @@ export default function App() {
               <CheckCircle2 className={`w-4 h-4 shrink-0 ${isDark ? 'text-emerald-400' : 'text-emerald-600'}`} />
               <span>{toastMessage}</span>
             </motion.div>
-          )}
-        </AnimatePresence>
-
-        {/* Single-Device Table Lock Conflict Modal */}
-        <AnimatePresence>
-          {tableLockConflict && (
-            <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
-              <motion.div
-                initial={{ opacity: 0 }}
-                animate={{ opacity: 1 }}
-                exit={{ opacity: 0 }}
-                className="fixed inset-0 bg-black/85 backdrop-blur-xs"
-              />
-              <motion.div
-                initial={{ opacity: 0, scale: 0.92, y: 15 }}
-                animate={{ opacity: 1, scale: 1, y: 0 }}
-                exit={{ opacity: 0, scale: 0.95 }}
-                transition={{ type: 'spring', damping: 25, stiffness: 350 }}
-                className={`relative w-full max-w-sm rounded-3xl p-6 shadow-2xl space-y-4 z-10 border text-center ${
-                  isDark
-                    ? 'bg-neutral-900 border-rose-500/40 text-neutral-100'
-                    : 'bg-white border-rose-300 text-neutral-900'
-                }`}
-              >
-                <div
-                  className={`w-12 h-12 mx-auto rounded-2xl flex items-center justify-center border ${
-                    isDark
-                      ? 'bg-rose-500/15 border-rose-500/40 text-rose-400'
-                      : 'bg-rose-100 border-rose-300 text-rose-700'
-                  }`}
-                >
-                  <ShieldAlert className="w-6 h-6" />
-                </div>
-
-                <div className="space-y-1.5">
-                  <p className={`text-xs font-mono font-bold ${isDark ? 'text-amber-400' : 'text-amber-700'}`}>
-                    {tableLockConflict.tableNumber} · Akses Terkunci 1 Perangkat
-                  </p>
-                  <h3 className="text-lg font-serif font-semibold">
-                    {tableLockConflict.errorMessage
-                      ? 'Gagal Memverifikasi Meja'
-                      : 'Meja Sedang Digunakan Perangkat Lain'}
-                  </h3>
-                  <p className={`text-xs leading-relaxed ${isDark ? 'text-neutral-400' : 'text-neutral-600'}`}>
-                    {tableLockConflict.errorMessage ||
-                      `Demi mencegah pesanan ganda, ${tableLockConflict.tableNumber} hanya dapat diakses oleh 1 HP/perangkat aktif sekaligus. Jika Anda baru duduk atau berganti HP, silakan hubungi kasir untuk membuka kunci meja.`}
-                  </p>
-                </div>
-
-                <div className="space-y-2 pt-1">
-                  <button
-                    type="button"
-                    disabled={isClaimingTable}
-                    onClick={() =>
-                      void attemptClaimTable(tableLockConflict.tableNumber, {
-                        openProfileModal: !customerName || !customerEmail || !customerWhatsapp,
-                        toastOnSuccess: `${tableLockConflict.tableNumber} berhasil diklaim oleh perangkat Anda!`,
-                      })
-                    }
-                    className="w-full py-2.5 bg-amber-500 hover:bg-amber-400 disabled:opacity-60 text-neutral-950 font-semibold text-xs rounded-xl transition-colors flex items-center justify-center gap-1.5 cursor-pointer"
-                  >
-                    <RefreshCw className={`w-3.5 h-3.5 ${isClaimingTable ? 'animate-spin' : ''}`} />
-                    <span>{isClaimingTable ? 'Memeriksa...' : 'Coba Akses Lagi'}</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setTableLockConflict(null);
-                      setIsScannerOpen(true);
-                    }}
-                    className={`w-full py-2.5 rounded-xl border text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer transition-colors ${
-                      isDark
-                        ? 'bg-neutral-800 hover:bg-neutral-700 border-neutral-700 text-neutral-200'
-                        : 'bg-neutral-100 hover:bg-neutral-200 border-neutral-300 text-neutral-800'
-                    }`}
-                  >
-                    <Camera className="w-3.5 h-3.5 text-amber-500" />
-                    <span>Scan QR Meja Lain</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setTableLockConflict(null);
-                      if (typeof window !== 'undefined' && window.location.search.includes('meja')) {
-                        const url = new URL(window.location.href);
-                        url.searchParams.delete('meja');
-                        url.searchParams.delete('table');
-                        window.history.replaceState({}, '', url.pathname + url.search);
-                      }
-                    }}
-                    className={`w-full py-2 text-xs font-medium rounded-xl cursor-pointer transition-colors ${
-                      isDark ? 'text-neutral-400 hover:text-neutral-200' : 'text-neutral-500 hover:text-neutral-800'
-                    }`}
-                  >
-                    Tutup
-                  </button>
-                </div>
-              </motion.div>
-            </div>
           )}
         </AnimatePresence>
       </div>

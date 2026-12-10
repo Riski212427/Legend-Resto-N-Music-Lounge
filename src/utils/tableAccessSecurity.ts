@@ -51,8 +51,9 @@ export interface GeofenceCheckResult {
   message?: string;
 }
 
-const DEVICE_ID_STORAGE_KEY = 'legend_customer_device_id';
+const DEVICE_ID_STORAGE_KEY = 'legend_customer_tab_device_id';
 const TABLE_SESSIONS_COLLECTION = 'table_sessions';
+let inMemoryTabDeviceId: string | null = null;
 
 export function normalizeAccessSecurityConfig(
   raw?: Partial<AccessSecurityConfig> | Record<string, unknown> | null
@@ -102,13 +103,13 @@ export function getOrCreateCustomerDeviceId(): string {
     return 'dev-ssr-fallback';
   }
   const validPattern = /^[a-zA-Z0-9_-]{8,128}$/;
+  if (inMemoryTabDeviceId && validPattern.test(inMemoryTabDeviceId)) {
+    return inMemoryTabDeviceId;
+  }
   try {
-    const existing =
-      localStorage.getItem(DEVICE_ID_STORAGE_KEY) ||
-      sessionStorage.getItem(DEVICE_ID_STORAGE_KEY);
+    const existing = sessionStorage.getItem(DEVICE_ID_STORAGE_KEY);
     if (existing && validPattern.test(existing)) {
-      localStorage.setItem(DEVICE_ID_STORAGE_KEY, existing);
-      sessionStorage.setItem(DEVICE_ID_STORAGE_KEY, existing);
+      inMemoryTabDeviceId = existing;
       return existing;
     }
   } catch {
@@ -118,19 +119,19 @@ export function getOrCreateCustomerDeviceId(): string {
   let generated = '';
   try {
     if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
-      generated = `dev-${crypto.randomUUID().replace(/[^a-zA-Z0-9-]/g, '')}`;
+      generated = `tab-${crypto.randomUUID().replace(/[^a-zA-Z0-9-]/g, '')}`;
     }
   } catch {
     // fallback below
   }
   if (!generated || !validPattern.test(generated)) {
-    generated = `dev-${Date.now().toString(36)}-${Math.random()
+    generated = `tab-${Date.now().toString(36)}-${Math.random()
       .toString(36)
       .slice(2, 10)}`;
   }
 
+  inMemoryTabDeviceId = generated;
   try {
-    localStorage.setItem(DEVICE_ID_STORAGE_KEY, generated);
     sessionStorage.setItem(DEVICE_ID_STORAGE_KEY, generated);
   } catch {
     // ignore
